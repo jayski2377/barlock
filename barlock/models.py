@@ -1,0 +1,117 @@
+"""Core data contracts for BarLock projects, artist vaults, beat timelines, and quality gates."""
+from __future__ import annotations
+
+from enum import Enum
+from typing import Dict, List, Optional
+from pydantic import BaseModel, Field
+
+
+class ShotKind(str, Enum):
+    VOCAL_PERFORMANCE = "vocal_performance"
+    MOTION_TRANSFER = "motion_transfer"
+    CINEMA_ACTION = "cinema_action"
+
+
+class FramingStyle(str, Enum):
+    CHEST_UP = "chest_up"
+    WAIST_UP = "waist_up"
+    THREE_QUARTER = "three_quarter"
+    WIDE_ACTION = "wide_action"
+
+
+class SynthBackend(str, Enum):
+    WAN_S2V_14B = "wan2.2-s2v-14b"
+    INFINITETALK_14B = "infinitetalk-14b"
+    WAN_I2V_14B = "wan2.2-i2v-a14b"
+
+
+class WardrobeLook(BaseModel):
+    look_id: str
+    label: str
+    headwear: str
+    eyewear: str
+    garments: str
+    jewelry: str
+    anchor_paths: List[str] = Field(default_factory=list)
+
+
+class ArtistProfile(BaseModel):
+    artist_id: str
+    stage_name: str
+    trigger_token: str
+    require_headwear: bool = False
+    allowed_headwear_colors: List[str] = Field(default_factory=list)
+    require_eyewear: bool = False
+    eyewear_style: str = ""
+    has_jawline_beard: bool = False
+    facial_hair_notes: str = ""
+    lora_safetensors: Optional[str] = None
+    full_face_centroid_npy: Optional[str] = None
+    lower_face_signature_json: Optional[str] = None
+    wardrobe_looks: List[WardrobeLook] = Field(default_factory=list)
+
+
+class WordSpan(BaseModel):
+    word: str
+    start_sec: float
+    end_sec: float
+    closes_lips: bool = False
+
+
+class BeatEvent(BaseModel):
+    time_sec: float
+    frame_idx: int
+    strength: float
+    kind: str  # downbeat, snare, kick, bass_drop, phrase_onset
+
+
+class ShotSpec(BaseModel):
+    position: int
+    shot_id: str
+    kind: ShotKind
+    backend: SynthBackend
+    framing: FramingStyle
+    section: str
+    look_id: str = ""
+    title: str
+    camera_motion: str
+    environment_prompt: str
+    start_frame: int
+    end_frame: int
+    duration_frames: int
+    start_sec: float
+    end_sec: float
+    duration_sec: float
+    lyric_text: str = ""
+    active_vocal_ratio: float = 0.0
+    words: List[WordSpan] = Field(default_factory=list)
+    keyframe_path: Optional[str] = None
+    raw_clip_path: Optional[str] = None
+    approved: Optional[bool] = None
+
+
+class QAResult(BaseModel):
+    shot_id: str
+    position: int
+    passed: bool
+    face_min_similarity: float
+    face_mean_similarity: float
+    beard_continuity_score: float
+    headwear_color_ok: bool
+    lip_vocal_correlation: float
+    silent_mouth_stillness: float
+    failure_reasons: List[str] = Field(default_factory=list)
+
+
+class ProjectManifest(BaseModel):
+    project_id: str
+    song_title: str
+    produced_by: str = ""
+    fps: int = 25
+    total_frames: int
+    total_duration_sec: float
+    master_audio_path: str
+    stems: Dict[str, str] = Field(default_factory=dict)
+    artist: ArtistProfile
+    shots: List[ShotSpec] = Field(default_factory=list)
+    qa_report: Dict[str, QAResult] = Field(default_factory=dict)

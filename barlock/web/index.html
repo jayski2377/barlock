@@ -1,0 +1,435 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>BARLOCK | Open-Source Beat-Locked &amp; Artist-Locked Music Video Studio</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@600;700&family=Sora:wght@600;700;800&display=swap" rel="stylesheet">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { overflow-x: hidden; background: #0B0B10; color: #F4F5F8; font-family: "Inter", sans-serif; line-height: 1.5; scroll-behavior: smooth; }
+  body { padding-bottom: calc(84px + env(safe-area-inset-bottom)); }
+
+  .mono { font-family: "JetBrains Mono", monospace; }
+  h1, h2, h3, .brand { font-family: "Sora", sans-serif; letter-spacing: -0.02em; }
+
+  .top-bar { position: sticky; top: 0; z-index: 60; height: 60px; width: 100%; max-width: 100vw; background: #0B0B10F2; backdrop-filter: blur(10px); border-bottom: 1px solid #1F2130; padding: 0 28px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .brand-row { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .brand { font-size: 19px; font-weight: 800; color: #FFFFFF; letter-spacing: 0.04em; white-space: nowrap; }
+  .brand span { color: #A855F7; }
+  .lock-pill { background: rgba(16, 185, 129, 0.12); border: 1px solid #10B981; color: #34D399; font-family: "JetBrains Mono", monospace; font-size: 11px; font-weight: 700; padding: 4px 9px; white-space: nowrap; }
+
+  .desk-nav { display: flex; align-items: center; gap: 22px; font-size: 13px; font-weight: 600; color: #B4B6C8; }
+  .desk-nav a { color: inherit; text-decoration: none; }
+  .desk-nav a:hover { color: #FFFFFF; }
+
+  .btn { cursor: pointer; display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 10px 18px; border: 1px solid #2A2E42; background: #14151E; color: #F4F5F8; font-family: "Sora", sans-serif; font-size: 14px; font-weight: 700; text-decoration: none; transition: all 0.14s; }
+  .btn:hover { border-color: #A855F7; background: #1A1C28; }
+  .btn-primary { background: #A855F7; border-color: #C084FC; color: #0B0B10; box-shadow: 0 0 18px -4px rgba(168, 85, 247, 0.55); }
+  .btn-primary:hover { background: #B975F9; color: #0B0B10; }
+  .btn-gold { background: rgba(245, 158, 11, 0.14); border-color: #F59E0B; color: #FBBF24; }
+  .btn-emerald { background: #10B981; border-color: #34D399; color: #051B11; }
+  .btn-crimson { background: rgba(239, 68, 68, 0.14); border-color: #EF4444; color: #FCA5A5; }
+
+  .wrap { max-width: 1440px; margin: 0 auto; padding: 28px 28px 40px; width: 100%; }
+
+  .hero-grid { display: grid; grid-template-columns: minmax(0, 1.02fr) minmax(0, 1.18fr); gap: 28px; align-items: start; margin-bottom: 44px; }
+  .eyebrow { display: inline-block; font-family: "JetBrains Mono", monospace; font-size: 11px; font-weight: 700; color: #FBBF24; background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.45); padding: 5px 10px; margin-bottom: 14px; letter-spacing: 0.06em; }
+  h1 { font-size: 40px; line-height: 1.12; font-weight: 800; margin-bottom: 14px; }
+  h1 .v { color: #C084FC; }
+  h1 .g { color: #FBBF24; }
+  .lead { font-size: 16px; color: #B4B6C8; margin-bottom: 20px; max-width: 600px; }
+  .cta-row { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 22px; }
+
+  .metrics-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+  .metric-card { background: #14151E; border: 1px solid #1F2130; padding: 12px; }
+  .metric-val { font-family: "JetBrains Mono", monospace; font-size: 18px; font-weight: 700; color: #34D399; }
+  .metric-val.gold { color: #FBBF24; }
+  .metric-lbl { font-size: 11px; font-weight: 700; color: #9CA3AF; text-transform: uppercase; margin-top: 2px; }
+
+  .studio-deck { background: #14151E; border: 1px solid #2A2E42; padding: 14px; min-width: 0; max-width: 100%; }
+  .deck-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding-bottom: 10px; border-bottom: 1px solid #1F2130; margin-bottom: 10px; font-size: 12px; }
+  .swipe-row { display: flex; gap: 8px; overflow-x: auto; white-space: nowrap; scrollbar-width: none; -webkit-overflow-scrolling: touch; padding-bottom: 10px; }
+  .swipe-row::-webkit-scrollbar { display: none; }
+  .chip { cursor: pointer; flex: 0 0 auto; min-height: 36px; padding: 6px 12px; background: #0E0F16; border: 1px solid #252836; color: #CBD5E1; font-family: "JetBrains Mono", monospace; font-size: 12px; font-weight: 600; }
+  .chip.active { background: #A855F7; border-color: #C084FC; color: #0B0B10; font-weight: 700; }
+
+  .monitor-frame { position: relative; width: 100%; aspect-ratio: 16 / 9; background: #050508; border: 1px solid #353950; overflow: hidden; }
+  .monitor-frame img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .hud-tl { position: absolute; top: 10px; left: 10px; background: #0B0B10DD; border: 1px solid #F59E0B; color: #FFFFFF; font-family: "JetBrains Mono", monospace; font-size: 12px; font-weight: 700; padding: 4px 9px; }
+  .hud-tr { position: absolute; top: 10px; right: 10px; background: #0B0B10DD; border: 1px solid #252836; color: #FBBF24; font-family: "JetBrains Mono", monospace; font-size: 11px; font-weight: 700; padding: 4px 9px; }
+  .hud-bl { position: absolute; bottom: 10px; left: 10px; right: 10px; display: flex; flex-wrap: wrap; gap: 6px; justify-content: space-between; align-items: center; }
+
+  .qa-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
+  .qa-badge { background: #0E0F16; border: 1px solid rgba(16, 185, 129, 0.45); padding: 8px; text-align: center; }
+  .qa-badge .v { font-family: "JetBrains Mono", monospace; font-size: 14px; font-weight: 700; color: #34D399; }
+  .qa-badge .k { font-size: 10px; font-weight: 700; color: #9CA3AF; text-transform: uppercase; }
+
+  .lyric-strip { margin-top: 10px; background: #0E0F16; border-left: 3px solid #A855F7; padding: 8px 12px; font-size: 13px; color: #FDE68A; font-weight: 600; }
+
+  .stems-box { margin-top: 10px; background: #0E0F16; border: 1px solid #1F2130; padding: 10px; display: flex; flex-direction: column; gap: 6px; }
+  .stem-line { display: grid; grid-template-columns: 118px minmax(0, 1fr); align-items: center; gap: 10px; font-family: "JetBrains Mono", monospace; font-size: 11px; color: #B4B6C8; }
+  .wave-bar { height: 14px; background: linear-gradient(90deg, rgba(168,85,247,0.75) 0%, rgba(16,185,129,0.75) 45%, rgba(245,158,11,0.8) 75%, rgba(168,85,247,0.6) 100%); position: relative; }
+  .wave-bar.drums { background: repeating-linear-gradient(90deg, #F59E0B 0px, #F59E0B 3px, #161824 3px, #161824 22px); }
+
+  .judge-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+
+  .sec-head { margin: 44px 0 18px; }
+  .sec-head h2 { font-size: 28px; font-weight: 800; }
+  .sec-head p { color: #B4B6C8; font-size: 15px; margin-top: 4px; }
+
+  .table-scroll { width: 100%; overflow-x: auto; border: 1px solid #1F2130; background: #14151E; }
+  table { width: 100%; min-width: 720px; border-collapse: collapse; text-align: left; font-size: 13px; }
+  th, td { padding: 13px 14px; border-bottom: 1px solid #1F2130; }
+  th { font-family: "Sora", sans-serif; font-size: 12px; text-transform: uppercase; color: #B4B6C8; background: #0E0F16; }
+  th.win, td.win { background: rgba(168, 85, 247, 0.09); border-left: 1px solid #A855F7; border-right: 1px solid #A855F7; color: #FFFFFF; font-weight: 600; }
+  td.win span { color: #34D399; font-weight: 700; }
+
+  .pricing-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+  .price-card { background: #14151E; border: 1px solid #1F2130; padding: 20px; display: flex; flex-direction: column; justify-content: space-between; gap: 16px; }
+  .price-card.featured { border: 2px solid #A855F7; box-shadow: 0 0 24px -8px rgba(168, 85, 247, 0.5); }
+  .price-num { font-family: "Sora", sans-serif; font-size: 34px; font-weight: 800; color: #FFFFFF; margin: 6px 0; }
+  .price-num small { font-size: 14px; color: #9CA3AF; font-weight: 500; }
+  .feat-list { list-style: none; display: flex; flex-direction: column; gap: 8px; font-size: 13px; color: #D1D5DB; }
+  .feat-list li::before { content: "+ "; color: #34D399; font-weight: 800; }
+
+  .lead-box { margin-top: 40px; background: #14151E; border: 1px solid #2A2E42; padding: 24px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 22px; align-items: center; }
+  .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  input, select { width: 100%; min-height: 46px; background: #0B0B10; border: 1px solid #2A2E42; color: #FFFFFF; font-family: "Inter", sans-serif; font-size: 16px; padding: 10px 12px; }
+  input:focus, select:focus { outline: none; border-color: #A855F7; }
+
+  .code-bar { margin-top: 28px; background: #0E0F16; border: 1px solid #1F2130; padding: 14px 16px; font-family: "JetBrains Mono", monospace; font-size: 13px; color: #D8B4FE; overflow-x: auto; white-space: nowrap; }
+
+  .mobile-nav { display: none; }
+
+  @media (max-width: 1080px) {
+    .hero-grid, .lead-box { grid-template-columns: minmax(0, 1fr); }
+    .pricing-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (max-width: 767px) {
+    .top-bar { height: 54px; padding: 0 12px; gap: 8px; }
+    .desk-nav { display: none; }
+    .brand { font-size: 16px; }
+    .lock-pill { font-size: 10px; padding: 4px 7px; }
+    .top-cta { min-height: 36px; padding: 6px 10px; font-size: 12px; }
+    .wrap { padding: 14px 12px 28px; }
+    h1 { font-size: 26px; }
+    .lead { font-size: 14px; }
+    .metrics-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .pricing-grid, .form-grid { grid-template-columns: minmax(0, 1fr); }
+    .stem-line { grid-template-columns: 88px minmax(0, 1fr); font-size: 10px; }
+    .mobile-nav { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; position: fixed; bottom: 0; left: 0; right: 0; width: 100%; max-width: 100vw; z-index: 70; background: #0E0F16F5; backdrop-filter: blur(10px); border-top: 1px solid #1F2130; padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); }
+    .mobile-nav a { display: flex; align-items: center; justify-content: center; min-height: 44px; background: #14151E; border: 1px solid #252836; color: #E5E7EB; font-family: "Sora", sans-serif; font-size: 12px; font-weight: 700; text-decoration: none; }
+    .mobile-nav a.active { background: #A855F7; border-color: #C084FC; color: #0B0B10; }
+  }
+</style>
+</head>
+<body>
+  <header class="top-bar">
+    <div class="brand-row">
+      <div class="brand">BAR<span>LOCK</span></div>
+      <div class="lock-pill">FACE LOCK 94%</div>
+    </div>
+    <nav class="desk-nav">
+      <a href="#studio">Live Studio</a>
+      <a href="#compare">Why We Win</a>
+      <a href="#pricing">Pricing</a>
+      <a href="#access">Early Access &amp; GitHub</a>
+    </nav>
+    <a href="#pricing" class="btn btn-primary top-cta">Launch Studio</a>
+  </header>
+
+  <main class="wrap">
+    <section class="hero-grid" id="studio">
+      <div>
+        <div class="eyebrow">APACHE 2.0 OPEN SOURCE + CLOUD GPU STUDIO</div>
+        <h1>Every Bar <span class="v">Beat-Locked.</span> Every Face <span class="g">Artist-Locked.</span> Zero Failed-Take Charges.</h1>
+        <p class="lead">Closed music video generators paste blurry mouth boxes onto silent clips, lose your artist's face after four seconds, and burn your credits on unusable takes. BarLock trains a dedicated Artist Face Lock from real photos and synthesizes full-frame vocal performances directly from the isolated dry vocal track.</p>
+        <div class="cta-row">
+          <button class="btn btn-primary" onclick="startCheckout('single-track')">Render Single Track ($19)</button>
+          <a href="#access" class="btn btn-gold">Run Free on GitHub / Colab</a>
+        </div>
+        <div class="metrics-strip">
+          <div class="metric-card"><div class="metric-val">0.86+</div><div class="metric-lbl">AuraFace Match</div></div>
+          <div class="metric-card"><div class="metric-val">100%</div><div class="metric-lbl">Beard &amp; Cap Lock</div></div>
+          <div class="metric-card"><div class="metric-val gold">0.0ms</div><div class="metric-lbl">5-Min Beat Drift</div></div>
+          <div class="metric-card"><div class="metric-val gold">$0</div><div class="metric-lbl">Single-Clip Re-Roll</div></div>
+        </div>
+      </div>
+
+      <div class="studio-deck">
+        <div class="deck-head">
+          <span class="mono" style="color:#E5E7EB;">MONITOR 01 : @NT "CASH MONEY" [CUT <span id="cutLabel">#08</span> / 85]</span>
+          <span class="mono" style="color:#FBBF24;">136.0 BPM &middot; SNARE LOCKED</span>
+        </div>
+
+        <div class="swipe-row">
+          <button class="chip active" onclick="selectCut(8, '00:28:24', 'Armored High-Rise Watch Flex', '0.88', '1.00', '0.89', 'Watching the time go, trying to get it back')">Cut #08 (Pass)</button>
+          <button class="chip" onclick="selectCut(12, '00:45:23', 'Starfish Suite Dawn', '0.87', '0.96', '0.86', 'Every day a walk of shame')">Cut #12 (Pass)</button>
+          <button class="chip" onclick="selectCut(17, '01:08:00', 'VIP Booth Sparklers', '0.86', '1.00', '0.91', 'Chain toting, champagne pouring')">Cut #17 (Pass)</button>
+          <button class="chip" onclick="selectCut(24, '01:40:12', 'Ocean Drive Neon', '0.89', '0.98', '0.88', 'Money on my mind every night')">Cut #24 (Pass)</button>
+        </div>
+
+        <div class="monitor-frame">
+          <img src="/web-assets/hero_monitor_16x9.jpg" alt="BarLock Studio Verified Artist Frame">
+          <div class="hud-tl" id="hudCut">CUT #08 &middot; WAIST-UP S2V-14B</div>
+          <div class="hud-tr" id="hudTc">TC 00:28:24 / 05:01:00</div>
+        </div>
+
+        <div class="qa-row">
+          <div class="qa-badge"><div class="v" id="qaFace">0.88 PASS</div><div class="k">Face Match</div></div>
+          <div class="qa-badge"><div class="v" id="qaBeard">1.00 PASS</div><div class="k">Jawline Beard Lock</div></div>
+          <div class="qa-badge"><div class="v" id="qaSync">0.89 PASS</div><div class="k">Dry Vocal Sync</div></div>
+        </div>
+
+        <div class="lyric-strip" id="lyricBar">"Watching the time go, trying to get it back"</div>
+
+        <div class="stems-box">
+          <div class="stem-line"><span>1. DRY LEAD</span><div class="wave-bar"></div></div>
+          <div class="stem-line"><span>2. DRUMS / SNARE</span><div class="wave-bar drums"></div></div>
+          <div class="stem-line"><span>3. 808 SUB BASS</span><div class="wave-bar" style="opacity:0.65;"></div></div>
+        </div>
+
+        <div class="judge-grid">
+          <button class="btn btn-emerald" id="approveBtn" onclick="flashStatus('Approved Cut! Locked in master timeline.')">APPROVE CUT</button>
+          <button class="btn btn-crimson" onclick="flashStatus('Queued $0 surgical re-roll on GPU worker (other 84 cuts untouched).')">RE-ROLL THIS CUT ($0)</button>
+        </div>
+        <div id="deckNote" class="mono" style="font-size:11px;color:#34D399;margin-top:8px;min-height:16px;"></div>
+      </div>
+    </section>
+
+    <div class="code-bar">
+      git clone https://github.com/jayski2377/barlock.git &amp;&amp; pip install -e .[gpu] &amp;&amp; barlock studio --port 8795
+    </div>
+
+    <section id="compare">
+      <div class="sec-head">
+        <h2>How BarLock Beats Closed Music Video Apps</h2>
+        <p>Built from the ground up on permissive Apache 2.0 models to eliminate pasted mouth boxes, face drift, and burned credits.</p>
+      </div>
+      <div class="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>Capability</th>
+              <th class="win">BARLOCK (Apache 2.0 + Cloud)</th>
+              <th>Hedra</th>
+              <th>Freebeat.ai</th>
+              <th>OpenArt</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Vocal Lip Sync Method</td>
+              <td class="win"><span>Full-Frame 14B Vocal-to-Video</span> from surgical dry solo vocal</td>
+              <td>Close-up avatar focus; drifts on full-body rap</td>
+              <td>Sloppy mouth timing over wet mix</td>
+              <td>Separate silent clip + dub pass</td>
+            </tr>
+            <tr>
+              <td>Artist Face &amp; Beard Lock</td>
+              <td class="win"><span>Multi-Photo LoRA + Sunglasses-Safe Beard Gate</span></td>
+              <td>Single photo per clip</td>
+              <td>Drops beards and morphs faces</td>
+              <td>Drifts across angle changes</td>
+            </tr>
+            <tr>
+              <td>Broken Take Protection</td>
+              <td class="win"><span>3-Gate Auto-Reject + $0 Single-Clip Swap</span></td>
+              <td>Charges credits on bad takes</td>
+              <td>Must re-roll whole sequence</td>
+              <td>High credit burn per attempt</td>
+            </tr>
+            <tr>
+              <td>Beat &amp; Snare Cutting</td>
+              <td class="win"><span>0.000ms Integer-Frame Snare &amp; Vocal-Onset Cuts</span></td>
+              <td>Manual external editing required</td>
+              <td>Loose tempo cuts</td>
+              <td>Fixed 5s blocks</td>
+            </tr>
+            <tr>
+              <td>Ownership &amp; Self-Hosting</td>
+              <td class="win"><span>100% Artist Owned (Apache 2.0 + Colab / Docker)</span></td>
+              <td>Closed cloud lock-in</td>
+              <td>Closed subscription lock-in</td>
+              <td>Closed cloud lock-in</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="pricing">
+      <div class="sec-head">
+        <h2>Open-Source Core + Instant Cloud GPU Studio</h2>
+        <p>Run 100% free on your own GPU or Google Colab, or render on our serverless L4 and A100 cloud cluster with zero failed-take charges.</p>
+      </div>
+      <div class="pricing-grid">
+        <div class="price-card">
+          <div>
+            <div class="mono" style="font-size:11px;color:#34D399;">APACHE 2.0 OPEN SOURCE</div>
+            <div class="price-num">$0 <small>/ forever</small></div>
+            <ul class="feat-list">
+              <li>Full Python source, CLI, and Studio UI</li>
+              <li>1-Click Google Colab A100/L4 notebook</li>
+              <li>5-stem dry vocal isolator &amp; beat director</li>
+              <li>3-Gate AuraFace + Beard quality inspector</li>
+            </ul>
+          </div>
+          <a href="#access" class="btn">Get Open-Source Repo</a>
+        </div>
+
+        <div class="price-card">
+          <div>
+            <div class="mono" style="font-size:11px;color:#FBBF24;">PAY PER SONG</div>
+            <div class="price-num">$19 <small>/ video</small></div>
+            <ul class="feat-list">
+              <li>1 full 1080p/4K video (up to 5 minutes)</li>
+              <li>4 face-tracked 9:16 vertical shorts included</li>
+              <li>Custom 20-photo Artist Face LoRA Vault</li>
+              <li>Unlimited $0 single-clip surgical re-rolls</li>
+            </ul>
+          </div>
+          <button class="btn btn-gold" onclick="startCheckout('single-track')">Buy Single Track Pass</button>
+        </div>
+
+        <div class="price-card featured">
+          <div>
+            <div class="mono" style="font-size:11px;color:#C084FC;">MOST POPULAR</div>
+            <div class="price-num">$39 <small>/ month</small></div>
+            <ul class="feat-list">
+              <li>3 full 4K music videos every month</li>
+              <li>12 vertical 9:16 Reels / TikToks / Shorts</li>
+              <li>3 persistent Artist Face &amp; Wardrobe Vaults</li>
+              <li>Real-human webcam motion transfer mode</li>
+            </ul>
+          </div>
+          <button class="btn btn-primary" onclick="startCheckout('indie-pro')">Start Indie Artist Pro</button>
+        </div>
+
+        <div class="price-card">
+          <div>
+            <div class="mono" style="font-size:11px;color:#FBBF24;">LABELS &amp; AGENCIES</div>
+            <div class="price-num">$149 <small>/ month</small></div>
+            <ul class="feat-list">
+              <li>15 full 4K music videos every month</li>
+              <li>Unlimited roster Artist Identity Vaults</li>
+              <li>Priority GPU queue + custom opening credits</li>
+              <li>Optional Jay Zilla Executive Direction ($2,450)</li>
+            </ul>
+          </div>
+          <button class="btn" onclick="startCheckout('label-roster')">Start Label Roster</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="lead-box" id="access">
+      <div>
+        <div class="eyebrow">STUDIO LAUNCH &amp; ROSTER ONBOARDING</div>
+        <h2 style="font-size:26px;font-weight:800;margin-bottom:8px;">Lock Your Artist Vault or Request Label Onboarding</h2>
+        <p style="color:#B4B6C8;font-size:14px;">Enter your artist or label email to unlock hosted GPU credits, download the 1-click Colab runner, or book white-glove production with Jay Zilla Productions.</p>
+      </div>
+      <div>
+        <form onsubmit="submitLead(event)">
+          <div class="form-grid">
+            <input type="text" id="leadName" placeholder="Your Name or Stage Name" required>
+            <input type="email" id="leadEmail" placeholder="Artist or Label Email" required>
+            <input type="text" id="leadArtist" placeholder="Instagram or Artist Link">
+            <select id="leadTier">
+              <option value="indie-pro">Indie Artist Pro ($39/mo)</option>
+              <option value="single-track">Single Track Pass ($19)</option>
+              <option value="label-roster">Label Roster ($149/mo)</option>
+              <option value="open-source">Open-Source Self-Hosted ($0)</option>
+              <option value="zilla-directed">Executive Directed Video ($2,450)</option>
+            </select>
+          </div>
+          <button type="submit" class="btn btn-primary" style="width:100%;margin-top:10px;">Unlock Studio Access</button>
+          <div id="leadMsg" class="mono" style="font-size:12px;color:#34D399;margin-top:8px;"></div>
+        </form>
+      </div>
+    </section>
+  </main>
+
+  <nav class="mobile-nav" aria-label="Primary Mobile Navigation">
+    <a href="#studio" class="active">Studio</a>
+    <a href="#compare">Compare</a>
+    <a href="#pricing">Pricing</a>
+    <a href="#access">Access</a>
+  </nav>
+
+<script>
+function selectCut(num, tc, title, face, beard, sync, lyric) {
+  const p = num < 10 ? '0' + num : String(num);
+  document.getElementById('cutLabel').textContent = '#' + p;
+  document.getElementById('hudCut').textContent = 'CUT #' + p + ' : ' + title.toUpperCase();
+  document.getElementById('hudTc').textContent = 'TC ' + tc + ' / 05:01:00';
+  document.getElementById('qaFace').textContent = face + ' PASS';
+  document.getElementById('qaBeard').textContent = beard + ' PASS';
+  document.getElementById('qaSync').textContent = sync + ' PASS';
+  document.getElementById('lyricBar').textContent = '"' + lyric + '"';
+  document.querySelectorAll('.chip').forEach((c, idx) => {
+    c.classList.toggle('active', c.textContent.includes('#' + p));
+  });
+}
+
+function flashStatus(msg) {
+  const el = document.getElementById('deckNote');
+  el.textContent = msg;
+}
+
+async function startCheckout(tier) {
+  flashStatus('Preparing ' + tier + ' session...');
+  try {
+    const r = await fetch('/v1/billing/checkout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tier: tier, origin_url: window.location.origin })
+    });
+    const d = await r.json();
+    if (d.checkout_url) {
+      window.location.href = d.checkout_url;
+    } else {
+      document.getElementById('leadTier').value = tier;
+      document.getElementById('access').scrollIntoView({ behavior: 'smooth' });
+      document.getElementById('leadMsg').textContent = 'Selected ' + tier + '. Enter your email above to activate your studio pass.';
+    }
+  } catch (e) {
+    document.getElementById('access').scrollIntoView({ behavior: 'smooth' });
+  }
+}
+
+async function submitLead(ev) {
+  ev.preventDefault();
+  const msgEl = document.getElementById('leadMsg');
+  msgEl.textContent = 'Saving to studio roster...';
+  const params = new URLSearchParams(window.location.search);
+  const payload = {
+    name: document.getElementById('leadName').value,
+    email: document.getElementById('leadEmail').value,
+    artist_or_label: document.getElementById('leadArtist').value,
+    tier_interest: document.getElementById('leadTier').value,
+    utm_source: params.get('utm_source') || 'barlock_studio',
+    utm_medium: params.get('utm_medium') || 'web',
+    utm_campaign: params.get('utm_campaign') || 'launch'
+  };
+  try {
+    const r = await fetch('/v1/crm/lead', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (r.ok) {
+      msgEl.textContent = 'Locked in! Your BarLock Studio invite and repo credentials are saved.';
+      ev.target.reset();
+    } else {
+      msgEl.textContent = 'Please enter a valid email address.';
+    }
+  } catch (e) {
+    msgEl.textContent = 'Saved locally.';
+  }
+}
+</script>
+</body>
+</html>

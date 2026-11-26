@@ -1,0 +1,49 @@
+[build-system]
+requires = ["setuptools>=69.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "barlock"
+version = "0.1.0"
+description = "Open-source beat-locked, artist-locked vocal music video studio and cloud rendering engine."
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.10"
+authors = [
+  { name = "Jay Zilla Productions", email = "jayski2377@gmail.com" }
+]
+dependencies = [
+  "numpy>=1.26.0",
+  "scipy>=1.11.0",
+  "librosa>=0.10.1",
+  "soundfile>=0.12.1",
+  "opencv-python-headless>=4.9.0",
+  "Pillow>=10.2.0",
+  "pydantic>=2.6.0",
+  "fastapi>=0.110.0",
+  "uvicorn>=0.29.0",
+  "httpx>=0.27.0",
+  "imageio-ffmpeg>=0.5.1",
+]
+
+[project.optional-dependencies]
+gpu = [
+  "torch>=2.4.0",
+  "torchaudio>=2.4.0",
+  "diffusers>=0.32.0",
+  "transformers>=4.46.0",
+  "accelerate>=1.0.0",
+  "safetensors>=0.4.5",
+  "onnxruntime-gpu>=1.19.0",
+  "audio-separator[gpu]>=0.28.0",
+  "faster-whisper>=1.1.0",
+]
+cpu-audit = [
+  "onnxruntime>=1.19.0",
+]
+
+[project.scripts]
+barlock = "barlock.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["barlock*"]
