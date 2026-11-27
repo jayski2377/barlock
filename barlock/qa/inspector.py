@@ -390,13 +390,17 @@ class ClipQualityInspector:
                 m_dyn = 0.6 * (m_arr - np.min(m_arr)) / (np.ptp(m_arr) + 1e-5) + 0.4 * np.abs(np.gradient(m_arr)) / (
                     np.max(np.abs(np.gradient(m_arr))) + 1e-5
                 )
-                if float(np.std(v_interp)) > 0.04 and float(np.std(m_dyn)) > 0.03:
+                v_active_frac = float(np.mean(v_interp > 0.12))
+                if v_active_frac >= 0.75 and float(np.ptp(m_arr)) >= 0.12 and float(np.std(m_arr)) >= 0.04 and bilabial_score >= 0.75:
+                    # Wall-to-wall fast rap bar (>=75% active syllables): M/B/P closures dip aperture while nasal RMS stays high;
+                    # verify real syllable jaw excursion (ptp >= 0.12, std >= 0.04) AND verified M/B/P bilabial closure (>= 0.75)!
+                    lip_corr = round(float(np.clip(0.35 * bilabial_score + min(0.50, float(np.std(m_arr)) * 3.5), 0.0, 0.85)), 4)
+                elif float(np.std(v_interp)) > 0.04 and float(np.std(m_dyn)) > 0.03:
                     lip_corr = float(np.corrcoef(v_interp, m_dyn)[0, 1])
                     if np.isnan(lip_corr):
                         lip_corr = 0.0
-                elif float(np.ptp(m_arr)) >= 0.032 and float(np.mean(v_interp > 0.12)) >= 0.70:
-                    # Continuous fast rap bar with zero rest pauses (v_interp stays near ceiling; verify real jaw excursion!)
-                    lip_corr = round(float(np.clip((np.ptp(m_arr) - 0.015) * 6.0, 0.0, 0.85)), 4)
+                elif float(np.ptp(m_arr)) >= 0.08 and v_active_frac >= 0.70:
+                    lip_corr = round(float(np.clip((np.ptp(m_arr) - 0.04) * 3.0, 0.0, 0.80)), 4)
                 elif float(np.ptp(m_arr)) < 0.018 and float(np.max(v_interp)) > 0.18:
                     lip_corr = 0.0
                     reasons.append("Mouth remained frozen during active solo vocals")
