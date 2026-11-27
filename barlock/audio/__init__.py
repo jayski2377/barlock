@@ -1,14 +1,24 @@
 """Audio stem separation, MMS_FA 20ms forced phoneme alignment, and musical-accent beat directing."""
-from barlock.audio.align import load_or_transcribe_words, run_mms_forced_alignment
-from barlock.audio.beat_director import build_beat_locked_timeline, detect_musical_accents
-from barlock.audio.stems import compute_vocal_activity_curve, isolate_dry_lead_vocal, separate_song_stems
+from __future__ import annotations
 
-__all__ = [
-    "build_beat_locked_timeline",
-    "compute_vocal_activity_curve",
-    "detect_musical_accents",
-    "isolate_dry_lead_vocal",
-    "load_or_transcribe_words",
-    "run_mms_forced_alignment",
-    "separate_song_stems",
-]
+import importlib
+from typing import Any
+
+_EXPORTS = {
+    "load_or_transcribe_words": ("barlock.audio.align", "load_or_transcribe_words"),
+    "run_mms_forced_alignment": ("barlock.audio.align", "run_mms_forced_alignment"),
+    "build_beat_locked_timeline": ("barlock.audio.beat_director", "build_beat_locked_timeline"),
+    "detect_musical_accents": ("barlock.audio.beat_director", "detect_musical_accents"),
+    "compute_vocal_activity_curve": ("barlock.audio.stems", "compute_vocal_activity_curve"),
+    "isolate_dry_lead_vocal": ("barlock.audio.stems", "isolate_dry_lead_vocal"),
+    "separate_song_stems": ("barlock.audio.stems", "separate_song_stems"),
+}
+
+__all__ = list(_EXPORTS.keys())
+
+
+def __getattr__(name: str) -> Any:
+    if name in _EXPORTS:
+        mod_name, attr = _EXPORTS[name]
+        return getattr(importlib.import_module(mod_name), attr)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

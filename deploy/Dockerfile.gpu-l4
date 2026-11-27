@@ -20,10 +20,6 @@ RUN git clone --depth 1 https://github.com/Wan-Video/Wan2.2.git /opt/Wan2.2 && \
     git clone --depth 1 https://github.com/MeiGen-AI/MultiTalk.git /opt/MultiTalk
 
 WORKDIR /app
-COPY pyproject.toml README.md LICENSE ./
-COPY barlock ./barlock
-COPY deploy ./deploy
-
 RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir \
       "diffusers>=0.32.2" \
@@ -45,9 +41,15 @@ RUN pip install --no-cache-dir --upgrade pip && \
       "dashscope" \
       "tqdm" \
       "huggingface_hub[hf_transfer]>=0.26.0" \
-      "google-cloud-storage>=2.18.0" && \
-    pip install --no-cache-dir -e . && \
-    python -c "from barlock.identity.vault import ensure_yunet_onnx, ensure_auraface_onnx; from barlock.synthesis.motion_library import ensure_dwpose_onnx; ensure_yunet_onnx(); ensure_auraface_onnx(allow_download=True); ensure_dwpose_onnx(allow_download=True)"
+      "google-cloud-storage>=2.18.0"
+
+COPY pyproject.toml README.md LICENSE ./
+COPY barlock ./barlock
+COPY deploy ./deploy
+
+RUN pip install --no-cache-dir -e . && \
+    python -c "from barlock.identity.vault import ensure_yunet_onnx, ensure_auraface_onnx; from barlock.synthesis.motion_library import ensure_dwpose_onnx; ensure_yunet_onnx(); ensure_auraface_onnx(allow_download=True); ensure_dwpose_onnx(allow_download=True)" && \
+    python -c "import deploy.vertex_batch_worker, deploy.gpu_worker_server; print('BARLOCK_GPU_IMPORTS_OK')"
 
 EXPOSE 8080
 CMD ["python", "-m", "uvicorn", "deploy.gpu_worker_server:app", "--host", "0.0.0.0", "--port", "8080"]

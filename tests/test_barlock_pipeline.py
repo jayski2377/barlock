@@ -664,6 +664,21 @@ class TestBarLockPipeline(unittest.TestCase):
         self.assertIn("crop=1920:1080", fx)
         self.assertIn("brightness=", fx)
 
+    def test_fresh_process_import_order_has_zero_cycles(self) -> None:
+        """Verify fresh Python processes can import qa.inspector, synthesis, audio, and server in any order."""
+        import subprocess
+        import sys
+
+        repo_root = str(Path(__file__).resolve().parent.parent)
+        orders = [
+            "from barlock.qa.inspector import ClipQualityInspector; from barlock.synthesis.engines import LocalGPUSynthWorker",
+            "from barlock.synthesis.keyframes import OpenSourceKeyframeGenerator; from barlock.audio.beat_director import build_beat_locked_timeline",
+            "from barlock.assembly.master import assemble_project_deliverables; from barlock.server.saas_api import app",
+        ]
+        for snippet in orders:
+            proc = subprocess.run([sys.executable, "-c", snippet], cwd=repo_root, capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, f"Circular import failed for {snippet!r}: {proc.stderr}")
+
 
 if __name__ == "__main__":
     unittest.main()
