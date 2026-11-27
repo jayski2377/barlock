@@ -1,4 +1,4 @@
-# Production Google Cloud Run Studio Container for BarLock v0.4.0 (Apache-2.0)
+# Production Google Cloud Run Studio Container for BarLock v0.5.0 (Apache-2.0)
 FROM python:3.11-slim
 
 ENV DEBIAN_FRONTEND=noninteractive \
