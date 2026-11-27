@@ -19,7 +19,7 @@ import re
 import urllib.request
 from typing import Dict, List, Optional, Sequence
 
-from barlock.audio.storyboard import detect_culture_pack_key, generate_lyric_storyboard
+from barlock.audio.storyboard import CAST_MODE_LABELS, detect_culture_pack_key, generate_lyric_storyboard
 from barlock.models import ArtistProfile
 from barlock.synthesis.choreography import CHOREOGRAPHY_PRESETS, infer_choreography_preset_for_genre
 
@@ -124,6 +124,19 @@ def _infer_choreography_mode(blob: str, genre: str, current: str = "none") -> st
     return current if current in CHOREOGRAPHY_PRESETS else "none"
 
 
+def _infer_cast_mode(blob: str, current: str = "auto") -> str:
+    low = blob.lower()
+    if any(k in low for k in ("solo only", "no crowd", "empty room", "just me", "alone in")):
+        return "solo_intimate"
+    if any(k in low for k in ("vip", "bottle", "sparkler", "women", "girls", "yacht party", "pool party", "club party", "crew")):
+        return "vip_cast_and_party"
+    if any(k in low for k in ("love interest", "co-star", "costar", "leading lady", "partner story", "romance")):
+        return "lead_costar_story"
+    if any(k in low for k in ("concert crowd", "live band", "stage crowd", "packed venue", "audience", "choir")):
+        return "crowd_and_stage"
+    return current if current in CAST_MODE_LABELS else "auto"
+
+
 def _extract_co_artist_hint(blob: str, existing: str = "") -> str:
     m = re.search(r"\b(?:feat\.?|featuring|duet\s+with|guest\s+vocalist|ft\.?)\s+([A-Za-z0-9][A-Za-z0-9\s&'.-]{1,26})", blob, flags=re.IGNORECASE)
     if m:
@@ -154,7 +167,7 @@ def _build_preview_cards(
         {"kind": "cinema_action", "start_sec": 0.0, "end_sec": 2.8, "lyric_text": "", "active_vocal_ratio": 0.0},
         {"kind": "vocal_performance", "start_sec": 2.8, "end_sec": 6.0, "lyric_text": str(treatment.get("creative_brief") or ""), "active_vocal_ratio": 0.78},
         {"kind": "vocal_performance", "start_sec": 32.0, "end_sec": 35.2, "lyric_text": song_title, "active_vocal_ratio": 0.90},
-        {"kind": "cinema_action", "start_sec": 35.2, "end_sec": 38.0, "lyric_text": "", "active_vocal_ratio": 0.10},
+        {"kind": "artist_action", "start_sec": 35.2, "end_sec": 38.0, "lyric_text": "", "active_vocal_ratio": 0.50},
     ]
     # Keep preview fast & deterministic unless LLM returned explicit scenes
     old_gem = os.environ.get("BARLOCK_USE_GEMINI_STORYBOARD")
@@ -170,6 +183,7 @@ def _build_preview_cards(
             genre=str(treatment.get("genre") or ""),
             culture_and_era=str(treatment.get("culture_and_era") or ""),
             film_look=str(treatment.get("film_look") or "kodak_35mm"),
+            cast_mode=str(treatment.get("cast_mode") or "auto"),
         )
     finally:
         if old_gem is None:
@@ -181,7 +195,7 @@ def _build_preview_cards(
         else:
             os.environ["BARLOCK_LLM_BASE_URL"] = old_url
 
-    role_labels = ["Opening Atmosphere Cut", "Verse 1 Vocal Performance", "Chorus Hook Performance", "Rhythm Cutaway B-Roll"]
+    role_labels = ["Opening Atmosphere Cut", "Verse 1 Vocal Performance", "Chorus Hook Performance", "Artist Lifestyle Motion"]
     choreo_mode = str(treatment.get("choreography_mode") or "none")
     co_name = str(treatment.get("co_artist_name") or "").strip()
     cards: List[Dict[str, str]] = []
@@ -284,6 +298,10 @@ def chat_with_creative_director(
                         str(tr.get("genre") or cur.get("genre") or ""),
                         str(cur.get("choreography_mode") or "none"),
                     )
+                    tr["cast_mode"] = _infer_cast_mode(
+                        f"{user_msg} {tr.get('cast_mode', '')}",
+                        str(cur.get("cast_mode") or "auto"),
+                    )
                     tr["co_artist_name"] = _sanitize_plain_english(
                         str(tr.get("co_artist_name") or _extract_co_artist_hint(user_msg, str(cur.get("co_artist_name") or "")))
                     )
@@ -360,6 +378,7 @@ def chat_with_creative_director(
     )
     has_beard = bool(cur.get("has_jawline_beard", False)) or ("beard" in user_msg.lower() or "goatee" in user_msg.lower())
     choreo_mode = _infer_choreography_mode(user_msg, genre_lbl, str(cur.get("choreography_mode") or "none"))
+    cast_mode = _infer_cast_mode(user_msg, str(cur.get("cast_mode") or "auto"))
     co_artist_name = _extract_co_artist_hint(user_msg, str(cur.get("co_artist_name") or ""))
 
     prev_brief = str(cur.get("creative_brief") or "").strip()
@@ -371,6 +390,7 @@ def chat_with_creative_director(
         "culture_and_era": _sanitize_plain_english(str(cur.get("culture_and_era") or user_msg[:90])),
         "film_look": film_look,
         "vocal_delivery": delivery,
+        "cast_mode": cast_mode,
         "choreography_mode": choreo_mode,
         "co_artist_name": co_artist_name,
         "wardrobe_notes": wardrobe,

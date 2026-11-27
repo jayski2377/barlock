@@ -542,9 +542,127 @@ class TestBarLockPipeline(unittest.TestCase):
 
         client = TestClient(app)
         h = client.get("/v1/health").json()
-        self.assertEqual(h["version"], "0.4.0")
+        self.assertEqual(h["version"], "0.5.0")
         self.assertTrue(h["duet_multitalk_ready"])
         self.assertIn("afrobeats_footwork", h["choreography_presets"])
+        self.assertIn("vip_cast_and_party", h["cast_modes"])
+        self.assertIn("rap_point_handheld", h["motion_library_styles"])
+
+    def test_v05_motion_library_chamuco_pacing_and_cast_modes(self) -> None:
+        """Verify 8 real-human motion JSONs, retargeted AAPose MP4, unrestricted hands, CHAMUCO pacing, and cast modes."""
+        from barlock.assembly.master import beat_reactive_fx_filter
+        from barlock.models import BeatEvent
+        from barlock.synthesis.motion_library import (
+            ASSETS_MOTION_DIR,
+            CHOREO_TO_MOTION_FILE,
+            PERFORMANCE_MOTION_STYLES,
+            render_retargeted_wan_pose_mp4,
+        )
+
+        expected_files = {v["file"] for v in PERFORMANCE_MOTION_STYLES.values()} | set(CHOREO_TO_MOTION_FILE.values())
+        for fn in expected_files:
+            self.assertTrue((ASSETS_MOTION_DIR / fn).exists(), f"Missing bundled real-human motion JSON: {fn}")
+
+        rapper = ArtistProfile(
+            artist_id="ant",
+            stage_name="@NT",
+            trigger_token="antperson",
+            genre="Hip-Hop & Rap",
+            vocal_delivery="rap",
+            wardrobe_notes="black leather jacket",
+        )
+        rap_shot = ShotSpec(
+            position=2,
+            shot_id="cm_02",
+            kind=ShotKind.VOCAL_PERFORMANCE,
+            backend=SynthBackend.WAN_S2V_14B,
+            framing=FramingStyle.WAIST_UP,
+            section="Hook",
+            title="VIP Lounge",
+            camera_motion="35mm handheld push-in",
+            environment_prompt="velvet VIP booth with sparklers",
+            motion_style="rap_point_handheld",
+            start_frame=0,
+            end_frame=75,
+            duration_frames=75,
+            start_sec=0.0,
+            end_sec=3.0,
+            duration_sec=3.0,
+        )
+        p_txt = compose_shot_prompt(rapper, rap_shot)
+        self.assertNotIn("hands stay below chest level", p_txt.lower())
+        self.assertIn("hand gestures", p_txt.lower())
+
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            kf_jpg = str(td_p / "kf.jpg")
+            cv2.imwrite(kf_jpg, np.full((576, 1024, 3), (30, 35, 45), dtype=np.uint8))
+            pose_mp4 = str(td_p / "pose.mp4")
+            out_p = render_retargeted_wan_pose_mp4(
+                keyframe_jpg=kf_jpg,
+                out_mp4=pose_mp4,
+                duration_sec=3.0,
+                song_bpm=96.0,
+                shot_index=0,
+                motion_style="rap_point_handheld",
+            )
+            self.assertIsNotNone(out_p)
+            cap = cv2.VideoCapture(pose_mp4)
+            f_cnt = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+            ok, f0 = cap.read()
+            cap.release()
+            self.assertGreaterEqual(f_cnt, 48)
+            self.assertTrue(ok and f0 is not None)
+            # Background median must be pure black [0, 0, 0] matching Wan2.2 load_pose_cond [-1, -1, -1]
+            self.assertLessEqual(float(np.median(f0)), 4.0)
+            self.assertGreater(float(np.max(f0)), 120.0)
+
+            # Verify CHAMUCO-style timeline mix weaves ARTIST_ACTION + VIP cast descriptions and never stacks >2 talking heads
+            sr = 16000
+            t = np.linspace(0.0, 20.0, 20 * sr, endpoint=False)
+            voc_wave = (0.40 * np.sin(2.0 * np.pi * 175.0 * t)).astype(np.float32)
+            pulses = (np.sin(2.0 * np.pi * 2.0 * t) > 0.85).astype(np.float32)
+            mix_wave = np.clip(voc_wave + 0.40 * pulses * np.sin(2.0 * np.pi * 80.0 * t), -0.95, 0.95).astype(np.float32)
+            m_wav = str(td_p / "mix.wav")
+            d_wav = str(td_p / "dry.wav")
+            sf.write(m_wav, mix_wave, sr)
+            sf.write(d_wav, voc_wave, sr)
+            words = [WordSpan(word=f"bar{i}", start_sec=i * 0.5 + 0.05, end_sec=i * 0.5 + 0.42) for i in range(36)]
+
+            old_gem = os.environ.pop("BARLOCK_USE_GEMINI_STORYBOARD", None)
+            try:
+                acc_out = []
+                _, tot_f, _, shots = build_beat_locked_timeline(
+                    master_audio_path=m_wav,
+                    dry_vocal_path=d_wav,
+                    words=words,
+                    artist=rapper,
+                    song_title="CASH FLOW",
+                    genre="Hip-Hop & Rap",
+                    cast_mode="vip_cast_and_party",
+                    out_accents=acc_out,
+                    fps=25,
+                )
+            finally:
+                if old_gem is not None:
+                    os.environ["BARLOCK_USE_GEMINI_STORYBOARD"] = old_gem
+
+            self.assertEqual(sum(s.duration_frames for s in shots), tot_f)
+            self.assertGreater(len(acc_out), 0)
+            self.assertTrue(any(s.kind == ShotKind.ARTIST_ACTION for s in shots), "Expected ARTIST_ACTION cuts in CHAMUCO mix")
+            self.assertTrue(any("glamorous" in s.environment_prompt.lower() for s in shots), "Expected VIP cast description")
+
+            run_voc = 0
+            for s in shots:
+                if s.kind == ShotKind.VOCAL_PERFORMANCE:
+                    run_voc += 1
+                    self.assertLessEqual(run_voc, 2, "Exceeded max 2 consecutive talking-head cuts")
+                else:
+                    run_voc = 0
+
+        fx = beat_reactive_fx_filter(rap_shot, [BeatEvent(time_sec=1.0, frame_idx=25, strength=1.0, kind="downbeat")], "Hip-Hop")
+        self.assertIn("crop=1920:1080", fx)
+        self.assertIn("brightness=", fx)
 
 
 if __name__ == "__main__":

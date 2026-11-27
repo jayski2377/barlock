@@ -1,13 +1,15 @@
-"""Apache-2.0 Biometric-Gated `16:9` Keyframe Generator (`barlock/synthesis/keyframes.py`).
+"""Apache-2.0 Full-Scene Action & Cast Keyframe Generator (`barlock/synthesis/keyframes.py`).
 
-Generates `1920x1080` (`16:9`) starting keyframes for both `VOCAL_PERFORMANCE` and `CINEMA_ACTION` shots
-using `unsloth/FLUX.1-schnell` (`Apache-2.0`) + trained Character LoRA (`artist.flux_lora_safetensors`)
-AND enforces an in-memory 3-Gate Biometric Acceptance Loop (`AuraFace` + `Jawline Beard` + `Headwear Color`)
-so ZERO wrong-face, bare-jawed, or wrong-hat keyframes can ever enter video synthesis!
-
-VRAM-Aware Placement:
-- On 35GB+ GPUs (`A100 40GB/80GB`), keeps `FLUX.1-schnell` 100% resident on CUDA (`~1.2s` per 4-step image!).
-- On 24GB GPUs (`L4` / `RTX 3090/4090`), attaches CPU offload once.
+Generates `1920x1080` (`16:9`) starting keyframes for `VOCAL_PERFORMANCE`, `ARTIST_ACTION`, `DANCE_CHOREOGRAPHY`,
+`DUET_PERFORMANCE`, and `CINEMA_ACTION` shots using `unsloth/FLUX.1-schnell` (`Apache-2.0`) + Character LoRA
+AND enforces an in-memory 3-Gate Biometric Acceptance Loop (`Crowd-Safe AuraFace` + `Jawline Beard` + `Headwear Color`):
+1. Generates the artist natively inside lively rooms, stages, cars, and crowds in active physical poses (gripping a
+   stage mic, leaning on a widebody coupe, gesturing toward a handheld lens, counting stacks in VIP with cast and
+   sparklers, walking toward a tracking camera, or standing head-to-shoe on a dance floor) — zero flat torso cutouts
+   and zero "nobody present" ghost-town stripping!
+2. When a wide/full-body shot or untrained-LoRA run needs stronger facial lock, `_refine_head_identity_in_scene`
+   pose-warps ONLY the head/cap/sunglasses/jawline oval onto the generated full-scene body while keeping 100% of the
+   generated torso, arms, hands, mic, legs, shoes, and background cast intact.
 """
 from __future__ import annotations
 
@@ -18,12 +20,22 @@ from typing import Dict, Optional, Tuple
 import cv2
 import numpy as np
 
+from barlock.identity.vault import BiometricFaceEngine
 from barlock.models import ArtistProfile, FramingStyle, ShotKind, ShotSpec
 from barlock.qa.inspector import ClipQualityInspector
 from barlock.synthesis.choreography import CHOREOGRAPHY_PRESETS
 from barlock.synthesis.duet import harmonize_duet_subjects_onto_bg
 
 _SEG_MODEL = None
+
+ACTION_POSE_CLAUSES: Dict[str, str] = {
+    "rap_point_handheld": "leaning dynamically toward a handheld 35mm lens with one hand raised gesturing on the beat and shoulders angled",
+    "rap_mic_crowd": "gripping a vintage stage microphone in one hand and gesturing with the other hand in live concert energy",
+    "rap_chain_bounce": "in an athletic three-quarter stance with one hand near collar jewelry and expressive mid-bar energy",
+    "rap_arms_wide": "in a commanding low-angle hero stance with arms open wide on the chorus hook",
+    "rap_profile_turn": "captured mid-turn from three-quarter profile toward the camera lens with natural shoulder motion",
+    "vocal_expressive_sway": "singing expressively into the scene light with natural torso poise and one hand raised gently at chest height",
+}
 
 
 def _segment_person_alpha(subject_bgr: np.ndarray) -> np.ndarray:
@@ -44,7 +56,7 @@ def _segment_person_alpha(subject_bgr: np.ndarray) -> np.ndarray:
 
     inp = tfm(Image.fromarray(rgb)).unsqueeze(0).to(dev)
     with torch.no_grad():
-        logits = model(inp)["out"][0]  # (21, H', W') -> VOC class 15 == person
+        logits = model(inp)["out"][0]
         probs = torch.softmax(logits, dim=0)[15].float().cpu().numpy()
 
     alpha = cv2.resize(probs, (sw, sh), interpolation=cv2.INTER_LINEAR)
@@ -53,86 +65,75 @@ def _segment_person_alpha(subject_bgr: np.ndarray) -> np.ndarray:
     return alpha.astype(np.float32)
 
 
-def _harmonize_subject_onto_bg(
-    subject_bgr: np.ndarray,
-    bg_bgr: np.ndarray,
-    framing: FramingStyle,
-    camera_hint: str = "",
-) -> Tuple[np.ndarray, np.ndarray]:
-    """Composite segmented artist anchor cleanly onto generated `1360x768` (`16:9`) cinema background with lighting match."""
-    th, tw = bg_bgr.shape[:2]
-    sh, sw = subject_bgr.shape[:2]
+def _refine_head_identity_in_scene(
+    scene_bgr: np.ndarray,
+    anchor_bgr: np.ndarray,
+    engine: BiometricFaceEngine,
+) -> Optional[Tuple[np.ndarray, np.ndarray]]:
+    """Pose-align ONLY the artist's head/headwear/shades/jawline onto a generated full-scene action body.
 
-    raw_alpha = _segment_person_alpha(subject_bgr)
-    # Crop tight horizontal bounds around segmented person so left/center/right third placement works cleanly
-    cols = np.where(np.max(raw_alpha, axis=0) > 0.15)[0]
-    if len(cols) > 32:
-        pad_x = int(0.06 * sw)
-        cx0 = max(0, int(cols[0]) - pad_x)
-        cx1 = min(sw, int(cols[-1]) + pad_x)
-        subject_bgr = subject_bgr[:, cx0:cx1]
-        raw_alpha = raw_alpha[:, cx0:cx1]
-        sh, sw = subject_bgr.shape[:2]
+    Preserves 100% of the generated scene's torso, arms, hands, mic, legs, shoes, vehicles, and background cast!
+    """
+    a_det = engine.detect_primary_face(anchor_bgr, score_thr=0.38)
+    s_det = engine.detect_primary_face(scene_bgr, score_thr=0.34)
+    if a_det is None or s_det is None:
+        return None
 
-    if framing == FramingStyle.FULL_BODY:
-        scale_h = 0.78
-    elif framing == FramingStyle.WAIST_UP:
-        scale_h = 0.88
-    elif framing == FramingStyle.THREE_QUARTER:
-        scale_h = 0.93
-    else:
-        scale_h = 0.97
-    new_h = int(round(th * scale_h))
-    new_w = max(64, int(round(sw * (new_h / float(sh)))))
-    if new_w > int(tw * 0.82):
-        new_w = int(tw * 0.82)
-        new_h = max(64, int(round(sh * (new_w / float(sw)))))
+    a_bbox, a_kps, _ = a_det
+    s_bbox, s_kps, _ = s_det
+    sh, sw = scene_bgr.shape[:2]
+    ah, aw = anchor_bgr.shape[:2]
 
-    subj_rs = cv2.resize(subject_bgr, (new_w, new_h), interpolation=cv2.INTER_LANCZOS4)
-    alpha = cv2.resize(raw_alpha, (new_w, new_h), interpolation=cv2.INTER_LINEAR)
+    # Guard against wild scale or extreme profile mismatch
+    scale_ratio = float(s_bbox[2]) / max(8.0, float(a_bbox[2]))
+    if scale_ratio < 0.08 or scale_ratio > 2.8:
+        return None
 
-    # Match ambient scene color cast gently (20% LAB a/b tint + subtle rim/shadow contrast match)
-    subj_lab = cv2.cvtColor(subj_rs, cv2.COLOR_BGR2LAB).astype(np.float32)
-    bg_lab = cv2.cvtColor(bg_bgr, cv2.COLOR_BGR2LAB).astype(np.float32)
-    for ch in (1, 2):
-        shift = (float(np.mean(bg_lab[:, :, ch])) - float(np.mean(subj_lab[:, :, ch]))) * 0.10
-        subj_lab[:, :, ch] = np.clip(subj_lab[:, :, ch] + shift, 0, 255)
-    subj_tinted = cv2.cvtColor(subj_lab.astype(np.uint8), cv2.COLOR_LAB2BGR)
+    M, _ = cv2.estimateAffinePartial2D(a_kps.astype(np.float32), s_kps.astype(np.float32), method=cv2.LMEDS)
+    if M is None:
+        return None
 
-    hint_l = camera_hint.lower()
-    if "left" in hint_l and "right" not in hint_l:
-        target_cx = int(tw * 0.37)
-    elif "right" in hint_l and "left" not in hint_l:
-        target_cx = int(tw * 0.63)
-    else:
-        target_cx = tw // 2
+    # Build soft elliptical head + headwear crown mask strictly around the anchor head (zero torso/arm pixels)
+    yy, xx = np.mgrid[0:ah, 0:aw].astype(np.float32)
+    cx = float(a_bbox[0] + 0.50 * a_bbox[2])
+    cy = float(a_bbox[1] + 0.36 * a_bbox[3])
+    rx = max(12.0, float(a_bbox[2] * 0.64))
+    ry = max(14.0, float(a_bbox[3] * 0.78))
+    ell = 1.0 - (((xx - cx) / rx) ** 2 + ((yy - cy) / ry) ** 2)
+    head_mask = np.clip(ell * 2.4, 0.0, 1.0).astype(np.float32)
+    k_blur = max(7, (int(min(ah, aw) // 24) | 1))
+    head_mask = cv2.GaussianBlur(head_mask, (k_blur, k_blur), k_blur * 0.32)
 
-    x0 = int(np.clip(target_cx - new_w // 2, 0, max(0, tw - new_w)))
-    y0 = max(0, int(round(th * 0.16))) if framing == FramingStyle.FULL_BODY else max(0, th - new_h)
-    x1 = min(tw, x0 + new_w)
-    y1 = min(th, y0 + new_h)
+    warped_head = cv2.warpAffine(anchor_bgr, M, (sw, sh), flags=cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_REFLECT_101)
+    warped_mask = cv2.warpAffine(head_mask, M, (sw, sh), flags=cv2.INTER_LINEAR, borderValue=0.0)
+    if float(np.max(warped_mask)) < 0.25:
+        return None
 
-    canvas = bg_bgr.copy().astype(np.float32)
-    sub_crop = subj_tinted[0 : (y1 - y0), 0 : (x1 - x0)].astype(np.float32)
-    a3 = alpha[0 : (y1 - y0), 0 : (x1 - x0), None]
-    canvas[y0:y1, x0:x1] = a3 * sub_crop + (1.0 - a3) * canvas[y0:y1, x0:x1]
+    # Match local scene illumination & color cast in LAB space over the target head region
+    sx0 = max(0, int(s_bbox[0] - 0.15 * s_bbox[2]))
+    sy0 = max(0, int(s_bbox[1] - 0.15 * s_bbox[3]))
+    sx1 = min(sw, int(s_bbox[0] + 1.15 * s_bbox[2]))
+    sy1 = min(sh, int(s_bbox[1] + 1.15 * s_bbox[3]))
+    if sx1 - sx0 > 12 and sy1 - sy0 > 12:
+        w_lab = cv2.cvtColor(warped_head, cv2.COLOR_BGR2LAB).astype(np.float32)
+        s_lab = cv2.cvtColor(scene_bgr, cv2.COLOR_BGR2LAB).astype(np.float32)
+        roi_s = s_lab[sy0:sy1, sx0:sx1]
+        roi_w = w_lab[sy0:sy1, sx0:sx1]
+        l_shift = (float(np.mean(roi_s[:, :, 0])) - float(np.mean(roi_w[:, :, 0]))) * 0.28
+        w_lab[:, :, 0] = np.clip(w_lab[:, :, 0] + l_shift, 0, 255)
+        for ch in (1, 2):
+            c_shift = (float(np.mean(roi_s[:, :, ch])) - float(np.mean(roi_w[:, :, ch]))) * 0.22
+            w_lab[:, :, ch] = np.clip(w_lab[:, :, ch] + c_shift, 0, 255)
+        warped_head = cv2.cvtColor(w_lab.astype(np.uint8), cv2.COLOR_LAB2BGR)
 
-    # Identity shield (`1.0` over cap crown + Versace shades + mustache + jawline chinstrap beard; `0.35` on outer jacket edges)
-    yy, xx = np.mgrid[0:new_h, 0:new_w].astype(np.float32)
-    fy_n = (yy - 0.30 * new_h) / (0.28 * new_h + 1e-5)
-    fx_n = (xx - 0.50 * new_w) / (0.28 * new_w + 1e-5)
-    face_core = np.clip(1.22 - (fx_n * fx_n + fy_n * fy_n), 0.0, 1.0)
-    eroded_body = cv2.erode(alpha, np.ones((19, 19), np.uint8), iterations=1)
-    local_shield = np.clip(np.maximum(face_core, 0.72 * eroded_body), 0.0, 1.0)
-    local_shield = cv2.GaussianBlur(local_shield, (25, 25), 7.0)
-
-    shield = np.zeros((th, tw), dtype=np.float32)
-    shield[y0:y1, x0:x1] = local_shield[0 : (y1 - y0), 0 : (x1 - x0)]
-    return np.clip(canvas, 0, 255).astype(np.uint8), shield
+    m3 = warped_mask[:, :, None]
+    blended = np.clip(m3 * warped_head.astype(np.float32) + (1.0 - m3) * scene_bgr.astype(np.float32), 0, 255).astype(np.uint8)
+    shield = np.clip(warped_mask * 1.15, 0.0, 1.0)
+    return blended, shield
 
 
 class OpenSourceKeyframeGenerator:
-    """Renders 3-Gate Biometric-Verified `1920x1080` keyframes with `FLUX.1-schnell` (`Apache-2.0`) + Character LoRA."""
+    """Renders 3-Gate Biometric-Verified `1920x1080` full-scene action keyframes with `FLUX.1-schnell` + Character LoRA."""
 
     def __init__(
         self,
@@ -205,7 +206,7 @@ class OpenSourceKeyframeGenerator:
             return f"wearing {', '.join(look_bits)}" if look_bits else "in signature artist styling"
         fallback_bits = []
         if prof.require_headwear and prof.allowed_headwear_colors:
-            fallback_bits.append(f"{prof.allowed_headwear_colors[0]} headwear")
+            fallback_bits.append(f"a {prof.allowed_headwear_colors[0]} baseball cap")
         elif prof.hair_or_headwear_notes:
             fallback_bits.append(prof.hair_or_headwear_notes)
         if prof.eyewear_style:
@@ -213,6 +214,51 @@ class OpenSourceKeyframeGenerator:
         if prof.wardrobe_notes:
             fallback_bits.append(prof.wardrobe_notes)
         return f"wearing {', '.join(fallback_bits)}" if fallback_bits else "in authentic stage wardrobe"
+
+    def _build_full_scene_prompt(self, shot: ShotSpec, active_prof: ArtistProfile, time_tone: str) -> str:
+        wardrobe_desc = self._describe_artist_wardrobe(active_prof, shot.look_id)
+        facial_clause = f"with {active_prof.facial_hair_notes}, " if active_prof.facial_hair_notes else ""
+
+        if shot.kind == ShotKind.DUET_PERFORMANCE and self.co_artist is not None:
+            lead_w = self._describe_artist_wardrobe(self.artist, shot.look_id)
+            co_w = self._describe_artist_wardrobe(self.co_artist, "")
+            return (
+                f"35mm anamorphic widescreen {time_tone} two-shot of two vocalists performing side by side: "
+                f"on the left {self.artist.trigger_token} {lead_w}, and on the right {self.co_artist.trigger_token} {co_w}, "
+                f"{shot.environment_prompt}, directional cinema lighting, natural skin texture, subtle 35mm film grain, zero text or signs."
+            )
+
+        if shot.kind == ShotKind.DANCE_CHOREOGRAPHY:
+            preset_cfg = CHOREOGRAPHY_PRESETS.get(shot.choreography_style, CHOREOGRAPHY_PRESETS["hiphop_bounce"])
+            return (
+                f"Wide 24mm full-body head-to-shoe {time_tone} of {active_prof.trigger_token}, "
+                f"{wardrobe_desc}, {facial_clause}standing full length with both legs and shoes clearly visible on the floor, "
+                f"{preset_cfg['motion']}, {shot.environment_prompt}, directional cinema lighting, subtle 35mm film grain, zero text or signs."
+            )
+
+        if shot.kind == ShotKind.ARTIST_ACTION:
+            return (
+                f"35mm anamorphic medium-wide {time_tone} of {active_prof.trigger_token}, "
+                f"{wardrobe_desc}, {facial_clause}natural skin pores, {shot.camera_motion}, "
+                f"{shot.environment_prompt}, directional cinema key and rim lighting, subtle 35mm film grain, zero text or signs."
+            )
+
+        framing_map = {
+            FramingStyle.FULL_BODY: "Wide 28mm full-body framing showing head to shoes",
+            FramingStyle.WAIST_UP: "Dynamic 35mm waist-up medium-wide cinema framing with full headwear crown, torso, and hands visible",
+            FramingStyle.THREE_QUARTER: "Dynamic 35mm knees-up three-quarter hero cinema framing with active upper body and hands visible",
+            FramingStyle.CHEST_UP: "Expressive 40mm cinema performance framing with headwear crown and shoulders visible",
+        }
+        framing_lead = framing_map.get(shot.framing, framing_map[FramingStyle.WAIST_UP])
+        pose_clause = ACTION_POSE_CLAUSES.get(
+            shot.motion_style,
+            ACTION_POSE_CLAUSES["rap_point_handheld" if (shot.position % 2 == 1) else "rap_mic_crowd"],
+        )
+        return (
+            f"{framing_lead}, {time_tone} of {active_prof.trigger_token}, "
+            f"{wardrobe_desc}, {facial_clause}{pose_clause}, {shot.environment_prompt}, "
+            f"natural dry skin texture, directional cinema key and rim lighting, subtle 35mm film grain, zero text or signs."
+        )
 
     def generate_verified_keyframe(self, shot: ShotSpec, out_jpg_path: str, base_seed: int = 4100) -> Dict[str, object]:
         import torch
@@ -253,62 +299,20 @@ class OpenSourceKeyframeGenerator:
 
         is_duet = shot.kind == ShotKind.DUET_PERFORMANCE and self.co_artist is not None
         is_dance = shot.kind == ShotKind.DANCE_CHOREOGRAPHY
+        is_artist_act = shot.kind == ShotKind.ARTIST_ACTION
         is_feature = shot.performer_slot == "feature" and self.co_artist is not None
         active_prof = self.co_artist if (is_feature and self.co_artist is not None) else self.artist
+        has_lora = bool(active_prof.flux_lora_safetensors and Path(active_prof.flux_lora_safetensors).exists())
 
-        wardrobe_desc = self._describe_artist_wardrobe(active_prof, shot.look_id)
-        facial_clause = f"{active_prof.facial_hair_notes}, " if active_prof.facial_hair_notes else ""
-        if is_duet and self.co_artist is not None:
-            lead_w = self._describe_artist_wardrobe(self.artist, shot.look_id)
-            co_w = self._describe_artist_wardrobe(self.co_artist, "")
-            subj_prompt = (
-                f"35mm anamorphic widescreen music video two-shot of two vocalists standing side by side: "
-                f"on the left {self.artist.trigger_token} {lead_w}, and on the right {self.co_artist.trigger_token} {co_w}, "
-                f"in {shot.environment_prompt}, directional cinema lighting, subtle 35mm film grain, zero text."
-            )
-        elif is_dance:
-            preset_cfg = CHOREOGRAPHY_PRESETS.get(shot.choreography_style, CHOREOGRAPHY_PRESETS["hiphop_bounce"])
-            subj_prompt = (
-                f"Wide 24mm full-body head-to-shoe live-action music video still of {active_prof.trigger_token}, "
-                f"{wardrobe_desc}, {facial_clause}standing full length with shoes visible on the stage floor, "
-                f"{preset_cfg['motion']}, {shot.environment_prompt}, directional cinema lighting, subtle 35mm film grain, zero text."
-            )
-        else:
-            subj_prompt = (
-                f"35mm anamorphic live-action music video film still of {active_prof.trigger_token}, "
-                f"{wardrobe_desc}, {facial_clause}natural skin texture, {shot.environment_prompt}, "
-                f"directional key and rim lighting, subtle 35mm film grain, zero text."
-            )
-        # Strip foreground pose/person phrases so the background plate contains ONLY the physical environment & props
-        import re as _re
-
-        clean_env = _re.sub(
-            r"^\s*(leaning\s+\w+|standing\s+\w+|seated\s+\w+|sitting\s+\w+|walking\s+\w+|cruising\s+\w+|lounging\s+\w+|framed\s+off-center\s+in|framed\s+in)\s+",
-            "",
-            shot.environment_prompt,
-            flags=_re.IGNORECASE,
-        )
-        clean_env = _re.sub(
-            r"(\s+while\s+|\s+as\s+|,\s*)[^,.;]*\b(his|her|their|watch|forearm|chest|shoulders|chains|earring|cap|brim|sunglasses|shades|beard|women|men|crowd|people)\b[^,.;]*",
-            "",
-            clean_env,
-            flags=_re.IGNORECASE,
-        )
-        clean_env = _re.sub(r"\bplunge\b", "infinity", clean_env, flags=_re.IGNORECASE)
-        clean_env = _re.sub(r"\*[^*]+\*", "", clean_env).strip(" ,.;")
-        default_bg = "sunlit architectural courtyard bokeh" if is_daylight else "cinematic stage and skyline bokeh"
-        light_tag = "directional natural sunlight and soft shadow contrast" if is_daylight else "directional cinema lighting and rich contrast"
-        floor_tag = ", wide open stage floor visible in foreground" if is_dance else ""
-        bg_prompt = (
-            f"Empty 35mm anamorphic cinema wide architectural background plate, uninhabited set only, "
-            f"{clean_env or default_bg}{floor_tag}, shallow f/2.0 lens bokeh, {light_tag}, "
-            f"nobody present, empty space, no signs, no neon letters, no words, no text."
-        )
+        subj_prompt = self._build_full_scene_prompt(shot, active_prof, time_tone)
 
         anchor_path = self._pick_look_anchor(shot, prof=active_prof)
         anchor_bgr = cv2.imread(anchor_path) if anchor_path else None
         lead_anchor_bgr = cv2.imread(self._pick_look_anchor(shot, prof=self.artist) or "") if is_duet else None
         co_anchor_bgr = cv2.imread(self._pick_look_anchor(shot, prof=self.co_artist) or "") if is_duet and self.co_artist else None
+
+        req_face_gate = 0.58 if (is_dance or is_artist_act) else 0.70
+        req_beard_gate = 0.65 if is_artist_act else 0.70
 
         best_bgr: Optional[np.ndarray] = None
         best_meta: Optional[Dict[str, object]] = None
@@ -320,7 +324,7 @@ class OpenSourceKeyframeGenerator:
 
             if is_duet and lead_anchor_bgr is not None and co_anchor_bgr is not None and attempt < self.max_seeds - 1:
                 bg_pil = self._t2i_pipe(
-                    prompt=bg_prompt,
+                    prompt=f"35mm anamorphic cinema wide set, {shot.environment_prompt}, directional cinema lighting, shallow bokeh, zero text.",
                     width=self.gen_width,
                     height=self.gen_height,
                     num_inference_steps=4,
@@ -334,7 +338,7 @@ class OpenSourceKeyframeGenerator:
                 i2i_pil = self._i2i_pipe(
                     prompt=subj_prompt,
                     image=comp_pil,
-                    strength=0.24 if attempt == 0 else 0.18,
+                    strength=0.26 if attempt == 0 else 0.20,
                     num_inference_steps=4,
                     guidance_scale=0.0,
                     max_sequence_length=256,
@@ -346,38 +350,8 @@ class OpenSourceKeyframeGenerator:
                 sh3 = shield[:, :, None]
                 cand_bgr = np.clip(sh3 * comp_bgr.astype(np.float32) + (1.0 - sh3) * i2i_bgr.astype(np.float32), 0, 255).astype(np.uint8)
                 mode = "flux_duet_two_shot"
-            elif anchor_bgr is not None and attempt < self.max_seeds - 1:
-                bg_pil = self._t2i_pipe(
-                    prompt=bg_prompt,
-                    width=self.gen_width,
-                    height=self.gen_height,
-                    num_inference_steps=4,
-                    guidance_scale=0.0,
-                    max_sequence_length=256,
-                    generator=gen,
-                ).images[0]
-                bg_bgr = cv2.cvtColor(np.asarray(bg_pil), cv2.COLOR_RGB2BGR)
-                comp_bgr, shield = _harmonize_subject_onto_bg(
-                    anchor_bgr, bg_bgr, shot.framing, camera_hint=f"{shot.camera_motion} {shot.environment_prompt}"
-                )
-
-                comp_pil = Image.fromarray(cv2.cvtColor(comp_bgr, cv2.COLOR_BGR2RGB))
-                i2i_pil = self._i2i_pipe(
-                    prompt=subj_prompt,
-                    image=comp_pil,
-                    strength=0.28 if attempt == 0 else 0.20,
-                    num_inference_steps=4,
-                    guidance_scale=0.0,
-                    max_sequence_length=256,
-                    generator=torch.Generator("cpu").manual_seed(seed + 11),
-                ).images[0]
-                i2i_bgr = cv2.cvtColor(np.asarray(i2i_pil), cv2.COLOR_RGB2BGR)
-                if i2i_bgr.shape[:2] != comp_bgr.shape[:2]:
-                    i2i_bgr = cv2.resize(i2i_bgr, (comp_bgr.shape[1], comp_bgr.shape[0]), interpolation=cv2.INTER_LANCZOS4)
-                sh3 = shield[:, :, None]
-                cand_bgr = np.clip(sh3 * comp_bgr.astype(np.float32) + (1.0 - sh3) * i2i_bgr.astype(np.float32), 0, 255).astype(np.uint8)
-                mode = "flux_lora_anchor_relight"
             else:
+                # Primary Path: Native Full-Scene Action Pose (`FLUX.1-schnell` + Character LoRA) with real body, hands, props, and cast!
                 t2i_pil = self._t2i_pipe(
                     prompt=subj_prompt,
                     width=self.gen_width,
@@ -388,7 +362,37 @@ class OpenSourceKeyframeGenerator:
                     generator=gen,
                 ).images[0]
                 cand_bgr = cv2.cvtColor(np.asarray(t2i_pil), cv2.COLOR_RGB2BGR)
-                mode = "flux_lora_t2i"
+                mode = "flux_lora_full_scene"
+
+                # Check native full-scene biometric match first; if untrained LoRA or wide shot needs head-lock refinement,
+                # pose-align ONLY the head oval while preserving 100% of the generated full-scene body, hands, legs, and cast!
+                raw_gate = self.inspector.inspect_keyframe_bgr(
+                    cand_bgr,
+                    min_face_sim=req_face_gate,
+                    min_beard_score=req_beard_gate,
+                    target_artist="feature" if is_feature else "lead",
+                )
+                need_head_lock = (not raw_gate["passed"]) and (anchor_bgr is not None) and (not has_lora or attempt >= 2)
+                if need_head_lock and anchor_bgr is not None:
+                    refined = _refine_head_identity_in_scene(cand_bgr, anchor_bgr, self.inspector.engine)
+                    if refined is not None:
+                        ref_bgr, shield = refined
+                        ref_pil = Image.fromarray(cv2.cvtColor(ref_bgr, cv2.COLOR_BGR2RGB))
+                        weld_pil = self._i2i_pipe(
+                            prompt=subj_prompt,
+                            image=ref_pil,
+                            strength=0.18,
+                            num_inference_steps=4,
+                            guidance_scale=0.0,
+                            max_sequence_length=256,
+                            generator=torch.Generator("cpu").manual_seed(seed + 19),
+                        ).images[0]
+                        weld_bgr = cv2.cvtColor(np.asarray(weld_pil), cv2.COLOR_RGB2BGR)
+                        if weld_bgr.shape[:2] != ref_bgr.shape[:2]:
+                            weld_bgr = cv2.resize(weld_bgr, (ref_bgr.shape[1], ref_bgr.shape[0]), interpolation=cv2.INTER_LANCZOS4)
+                        sh3 = shield[:, :, None]
+                        cand_bgr = np.clip(sh3 * ref_bgr.astype(np.float32) + (1.0 - sh3) * weld_bgr.astype(np.float32), 0, 255).astype(np.uint8)
+                        mode = "flux_full_scene_head_lock"
 
             if is_duet:
                 gate = self.inspector.inspect_duet_keyframe_bgr(cand_bgr, min_face_sim=0.66)
@@ -396,8 +400,8 @@ class OpenSourceKeyframeGenerator:
             else:
                 gate = self.inspector.inspect_keyframe_bgr(
                     cand_bgr,
-                    min_face_sim=0.60 if is_dance else 0.73,
-                    min_beard_score=0.70,
+                    min_face_sim=req_face_gate,
+                    min_beard_score=req_beard_gate,
                     target_artist="feature" if is_feature else "lead",
                 )
                 rank_val = float(gate["face_sim"]) + float(gate["beard_score"]) + (0.5 if gate["hat_ok"] else -1.0)

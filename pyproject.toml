@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "barlock"
-version = "0.4.0"
+version = "0.5.0"
 description = "Open-source beat-locked, artist-locked vocal music video studio and cloud rendering engine."
 readme = "README.md"
 license = { text = "Apache-2.0" }
@@ -56,3 +56,6 @@ barlock = "barlock.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["barlock*"]
+
+[tool.setuptools.package-data]
+barlock = ["web/**/*", "assets/**/*"]

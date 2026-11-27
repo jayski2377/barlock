@@ -277,18 +277,136 @@ CULTURE_GENRE_WORLD_PACKS: Dict[str, List[Dict[str, object]]] = {
 CAMERA_RIGS_VOCAL: List[str] = [
     "Low 35mm anamorphic dolly push-in, subject framed cleanly on left third",
     "Smooth three-quarter Steadicam arc glide, shallow f/2.0 background bokeh",
-    "Locked 50mm cinema portrait lens with subtle breathing handheld energy",
-    "Low upward hero angle on 40mm prime lens, crisp rim light separation",
-    "Slow lateral slider track across foreground shadow into sharp medium framing",
-    "Gentle 35mm gimbal pull-back revealing architectural depth behind artist",
+    "Dynamic handheld 35mm performance push-in with natural concert breathing",
+    "Low upward hero angle on 28mm cinema lens, crisp rim light separation",
+    "Slow lateral slider track across foreground shadow into waist-up framing",
+    "Fluid 35mm gimbal orbit revealing live depth and movement behind artist",
+]
+
+CAMERA_RIGS_ARTIST_ACTION: List[str] = [
+    "Low 28mm backward Steadicam tracking shot leading the artist walking forward",
+    "Sweeping 35mm cinema dolly arc following the artist moving through the room",
+    "Handheld 35mm medium-wide lifestyle follow shot with shallow background bokeh",
+    "Low-angle 24mm hero tracking glide beside the artist in motion",
 ]
 
 CAMERA_RIGS_ACTION: List[str] = [
     "Low-slung 24mm tracking shot skimming 12 inches above ground texture",
     "Sweeping 35mm anamorphic crane glide with rich natural highlights",
     "Smooth lateral cinema dolly pass with shallow foreground parallax",
-    "Locked telephoto 85mm compression shot with tactile shallow depth of field",
+    "Dynamic 35mm handheld club and street tracking shot with shallow depth of field",
 ]
+
+CAST_MODE_LABELS: Dict[str, str] = {
+    "auto": "Smart Director Mix (Crowd & Cast on Hooks + Focused Verses)",
+    "vip_cast_and_party": "VIP Party, Glamour Cast & Crew Energy",
+    "crowd_and_stage": "Live Concert Stage, Crowd & Band Energy",
+    "lead_costar_story": "Lead Co-Star Storyline & Cinema Chemistry",
+    "solo_intimate": "Solo Intimate Performance (No Extra Cast)",
+}
+
+# Varied glamour cast clauses obeying strict complexion/hairstyle variety & natural skin texture
+_GLAMOUR_CAST_VARIATIONS: List[str] = [
+    "surrounded in the soft-focus background by stylish party guests and two glamorous Black women (one deep-espresso complexion with waist-length knotless box braids in a fitted gold halter dress, one warm caramel complexion with voluminous natural curls in a sleek black evening dress, slim-waisted toned hourglass silhouettes, natural dry skin texture) laughing and dancing on the beat",
+    "with hyped VIP crew and glamorous women dancing in golden sparkler light behind (a rich bronze-skinned Black woman with long silk-press waves in a crimson satin two-piece and a radiant dark-skinned Black woman with a sculpted high updo in an emerald cocktail dress, slim-waisted toned hourglass poise, natural matte skin)",
+    "framed ahead of an energetic lounge crowd where diverse stylish women move to the rhythm (a deep mahogany-skinned Black woman with shoulder-length twists, a golden-brown Black woman with cascading curls, and a sun-kissed Latina woman with wavy dark hair in chic tailored clubwear, slim-waisted athletic hourglass proportions, natural skin)",
+    "with a lively rooftop party behind featuring stylish crew members and glamorous Black women with distinct facial features and varied braided, curly, and sleek hairstyles in designer eveningwear celebrating under warm amber festoon bulbs",
+]
+
+
+def build_cast_scene_clause(
+    cast_mode: str,
+    pack_key: str,
+    shot_kind: str,
+    idx: int,
+    section: str = "Verse",
+) -> str:
+    """Return a rich, culture-matched background cast/crowd/co-star description so sets feel alive like a real music video."""
+    mode = (cast_mode or "auto").strip().lower()
+    if mode == "solo_intimate":
+        return ""
+
+    if mode == "auto":
+        # In `auto`, hooks, artist_action, and every 2nd cutaway get living cast/crowd energy while alternating focused verse bars
+        if shot_kind == "vocal_performance" and section not in ("Hook", "Drop") and (idx % 3 != 1):
+            return ""
+        if pack_key in ("hiphop", "latin", "afrobeats"):
+            mode = "vip_cast_and_party" if (idx % 2 == 0 or section == "Hook") else "crowd_and_stage"
+        elif pack_key in ("rnb",):
+            mode = "lead_costar_story" if idx % 2 == 0 else "solo_intimate"
+        else:
+            mode = "crowd_and_stage"
+
+    if mode == "solo_intimate":
+        return ""
+
+    if mode == "vip_cast_and_party":
+        return _GLAMOUR_CAST_VARIATIONS[idx % len(_GLAMOUR_CAST_VARIATIONS)]
+
+    if mode == "lead_costar_story":
+        if pack_key in ("hiphop", "rnb", "latin", "afrobeats"):
+            return (
+                "sharing subtle cinema chemistry with a charismatic glamorous Black female co-star "
+                "(warm bronze skin, long natural curls, tailored silk evening look, natural dry skin texture) in soft shallow focus"
+            )
+        return "with an expressive co-star framed in warm shallow-focus foreground parallax"
+
+    # `crowd_and_stage` tailored per genre pack
+    crowd_by_pack = {
+        "country": "backed by live rhythm guitar and pedal-steel bandmates plus a warm cheering concert crowd in soft bokeh",
+        "rock": "backed by an energetic live drummer and bassist throwing stage shadows in front of a packed venue crowd",
+        "gospel": "backed by a joyful swaying choir ensemble in coordinated warm earth tones under golden sunbeams",
+        "afrobeats": "surrounded by stylish rooftop dancers moving in fluid sync under warm festoon lanterns",
+        "latin": "surrounded by lively twilight plaza dancers and warm lantern-lit crowd energy in shallow bokeh",
+        "pop": "backed by synchronized stage dancers hitting sharp formation lines in dramatic rim light",
+        "rnb": "backed by a live Rhodes keyboardist and upright bass player in warm smoky spotlight bokeh",
+        "hiphop": "in front of a hyped club stage crowd with raised hands and warm amber stage beams cutting through haze",
+    }
+    return crowd_by_pack.get(pack_key, crowd_by_pack["hiphop"])
+
+
+ARTIST_ACTION_SCENES_BY_PACK: Dict[str, List[str]] = {
+    "hiphop": [
+        "walking confidently toward a low backward-tracking 28mm camera down wet midnight boulevard pavement beside a matte-black widebody coupe",
+        "stepping out of the open driver door of a matte-black widebody muscle coupe under warm amber streetlamps while checking a gold wristwatch",
+        "seated in a velvet VIP booth counting banded hundred-dollar stacks on dark marble as golden bottle sparklers flare behind",
+        "walking through velvet club ropes with his crew nodding on the beat as warm crimson and gold stage beams sweep overhead",
+        "standing at the bow rail of an offshore midnight boat slicing across harbor chop with downtown skyscraper reflections behind",
+        "leaning over a glowing analog studio mixing console listening to playback with one hand on the faders and head nodding hard",
+    ],
+    "rnb": [
+        "walking slowly past rain-streaked floor-to-ceiling loft windows as warm amber city lights glide across silk fabric",
+        "placing a vinyl record onto a walnut turntable under warm tungsten lamp light before looking up toward the lens",
+        "leaning on a candlelit rooftop terrace railing overlooking glowing city twilight in a gentle evening breeze",
+    ],
+    "country": [
+        "walking down a sunlit golden-hour gravel backroad beside a classic chrome pickup truck with dust motes glowing behind",
+        "stepping onto a weathered cedar barn porch slinging an acoustic guitar strap over one shoulder in warm afternoon sunbeams",
+        "leaning against a split-rail ranch fence looking out across wind-rippled golden pasture hills at sunset",
+    ],
+    "latin": [
+        "walking down glistening blue Old San Juan cobblestones under warm overhead string lanterns as twilight breeze moves linen fabric",
+        "stepping onto an oceanfront stone terrace overlooking turquoise Caribbean surf in warm coral sunset light",
+        "moving through an open-air terracotta courtyard lit by wrought-iron torches and bougainvillea shadows",
+    ],
+    "afrobeats": [
+        "walking onto a sunlit Lagos rooftop social lounge draped in woven textiles and palms with warm golden-hour rim light",
+        "grooving beside custom wooden hi-fi speaker stacks in an open-air night garden lit by warm amber lamps",
+        "strolling along a palm-lined Atlantic coastal boardwalk as golden afternoon ocean spray catches the lens",
+    ],
+    "pop": [
+        "striding confidently forward down a dramatic diagonal shaft of studio spotlight across a sleek dark mirror floor",
+        "leaning on the door of a sunlit coastal cliffside convertible as warm ocean wind moves high-fashion styling",
+    ],
+    "rock": [
+        "walking through a hazy rehearsal room past glowing vintage tube guitar amplifier stacks and coiled stage cables",
+        "striding down damp misty two-lane highway asphalt framed by towering evergreens and warm headlight beams",
+    ],
+    "gospel": [
+        "walking into tall golden morning sunbeams pouring through amber stained-glass sanctuary windows",
+        "standing beside a gleaming ebony concert grand piano on a warm oak stage looking upward into golden light",
+    ],
+}
 
 
 def detect_culture_pack_key(genre: str = "", culture_and_era: str = "", creative_brief: str = "") -> str:
@@ -354,6 +472,7 @@ def _try_llm_storyboard(
     genre: str = "",
     culture_and_era: str = "",
     film_look: str = "kodak_35mm",
+    cast_mode: str = "auto",
 ) -> Optional[List[Dict[str, str]]]:
     """Call OpenAI-compatible local/cloud LLM (`BARLOCK_LLM_BASE_URL`) or Gemini (`GEMINI_API_KEY`) if configured."""
     base_url = os.environ.get("BARLOCK_LLM_BASE_URL", "").strip()
@@ -372,14 +491,25 @@ def _try_llm_storyboard(
         }
         for i, w in enumerate(windows)
     ]
+    cast_rule = (
+        "Include lively background cast, party energy, live bandmates, or concert crowds matching cast_mode "
+        "(when describing glamorous women in urban/club/party scenes, depict 85% Black women with varied deep, caramel, "
+        "and bronze skin tones, distinct faces, and varied braided, curly, and wavy hairstyles with zero clone bobs, "
+        "plus 15% diverse women, slim-waisted toned hourglass silhouettes, natural dry skin, and never write 'signs glow' or 'Kodachrome'). "
+        if cast_mode != "solo_intimate"
+        else "Keep every frame focused on the solo artist with no background crowd. "
+    )
     sys_prompt = (
         "You are an award-winning music video director across every global genre and culture. "
         "Return ONLY a JSON object {\"scenes\": [...]} with exactly one entry per input bar. "
-        "Each entry must have keys: \"section\" (Intro/Verse/Hook/Bridge/Outro), \"title\" (3-5 plain words), "
-        "\"camera_motion\" (specific cinema lens and physical rig movement), and \"env\" (vivid 22-36 word physical "
-        "location, authentic cultural textures, and a named directional key light and rim light source matching the "
-        "artist's genre, culture, era, and lyrics; for cinema_action cuts describe tactile B-roll with no singer). "
-        "Never use em dashes and never include markdown fences."
+        "Each entry must have keys: \"section\" (Intro/Verse/Hook/Outro), \"title\" (3-5 plain words), "
+        "\"camera_motion\" (specific cinema lens and physical rig movement), and \"env\" (vivid 24-42 word physical "
+        "location, active artist body staging, authentic cultural textures, and a named directional key light and rim light source; "
+        "for vocal_performance describe the artist actively performing in the scene; for artist_action describe the artist physically "
+        "walking, stepping out of a car, in VIP, or interacting with the world without singing directly at the lens; for cinema_action "
+        "describe high-motion party crowd, cast dancing, vehicles, or sweeping aerial cinema). "
+        + cast_rule
+        + "Never use em dashes and never include markdown fences."
     )
     user_prompt = json.dumps(
         {
@@ -388,6 +518,7 @@ def _try_llm_storyboard(
             "genre": genre or artist.genre or "Contemporary Music",
             "culture_and_era": culture_and_era or artist.culture_and_era or "Modern authentic cinema",
             "film_look": film_look,
+            "cast_mode": cast_mode,
             "wardrobe_notes": artist.wardrobe_notes,
             "creative_brief": creative_brief or "Authentic directional cinema matching the song's lyrics, genre, and culture",
             "bars": compact_bars,
@@ -464,6 +595,7 @@ def generate_lyric_storyboard(
     genre: str = "",
     culture_and_era: str = "",
     film_look: str = "kodak_35mm",
+    cast_mode: str = "auto",
 ) -> List[Dict[str, str]]:
     """Produce one unique lyric- and culture-grounded `{section, title, camera_motion, env}` scene dict per bar."""
     eff_genre = genre or artist.genre
@@ -476,12 +608,14 @@ def generate_lyric_storyboard(
         genre=eff_genre,
         culture_and_era=eff_culture,
         film_look=film_look,
+        cast_mode=cast_mode,
     )
     if llm_scenes is not None:
         return llm_scenes
 
     pack_key = detect_culture_pack_key(eff_genre, eff_culture, creative_brief)
     active_worlds = LYRIC_CINEMA_WORLDS if pack_key == "hiphop" else CULTURE_GENRE_WORLD_PACKS.get(pack_key, LYRIC_CINEMA_WORLDS)
+    artist_actions = ARTIST_ACTION_SCENES_BY_PACK.get(pack_key, ARTIST_ACTION_SCENES_BY_PACK["hiphop"])
 
     daylight_packs = {"country", "afrobeats", "latin", "pop", "gospel"}
     if pack_key in daylight_packs:
@@ -504,9 +638,12 @@ def generate_lyric_storyboard(
     results: List[Dict[str, str]] = []
     used_recent: List[int] = []
     total = len(windows)
+    action_counter = 0
     for idx, win in enumerate(windows):
         lyric = str(win.get("lyric_text", "") or "")
-        is_vocal = str(win.get("kind", "vocal_performance")) == "vocal_performance"
+        w_kind = str(win.get("kind", "vocal_performance"))
+        is_vocal = w_kind == "vocal_performance"
+        is_artist_act = w_kind == "artist_action"
         voc_ratio = float(win.get("active_vocal_ratio", 0.5) or 0.0)
         sec_label = _infer_song_section(idx, total, voc_ratio)
 
@@ -514,18 +651,29 @@ def generate_lyric_storyboard(
         used_recent.append(wi)
 
         accent = lighting_accents[idx % len(lighting_accents)]
-        base_env = str(world["vocal_env"] if is_vocal else world["action_env"])
-        cam = (
-            CAMERA_RIGS_VOCAL[idx % len(CAMERA_RIGS_VOCAL)]
-            if is_vocal
-            else CAMERA_RIGS_ACTION[idx % len(CAMERA_RIGS_ACTION)]
-        )
+        cast_clause = build_cast_scene_clause(cast_mode, pack_key, w_kind, idx, section=sec_label)
+        cast_suffix = f", {cast_clause}" if cast_clause else ""
+
+        if is_artist_act:
+            base_env = artist_actions[action_counter % len(artist_actions)]
+            action_counter += 1
+            cam = CAMERA_RIGS_ARTIST_ACTION[idx % len(CAMERA_RIGS_ARTIST_ACTION)]
+            title_lbl = f"{world['title']} Motion"
+        elif is_vocal:
+            base_env = str(world["vocal_env"])
+            cam = CAMERA_RIGS_VOCAL[idx % len(CAMERA_RIGS_VOCAL)]
+            title_lbl = f"{world['title']}"
+        else:
+            base_env = str(world["action_env"])
+            cam = CAMERA_RIGS_ACTION[idx % len(CAMERA_RIGS_ACTION)]
+            title_lbl = f"{world['title']}"
+
         results.append(
             {
                 "section": sec_label,
-                "title": f"{world['title']}",
+                "title": title_lbl,
                 "camera_motion": cam,
-                "env": f"{base_env}, {accent}{brief_clause}",
+                "env": f"{base_env}{cast_suffix}, {accent}{brief_clause}",
             }
         )
     return results

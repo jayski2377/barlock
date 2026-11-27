@@ -15,7 +15,7 @@ import imageio_ffmpeg
 import numpy as np
 
 from barlock.identity.vault import ensure_yunet_onnx
-from barlock.models import ProjectManifest, ReelSpec, ShotSpec
+from barlock.models import BeatEvent, ProjectManifest, ReelSpec, ShotSpec
 
 FONT_WIN = "C\\:/Windows/Fonts/arialbd.ttf"
 FONT_LINUX = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
@@ -102,6 +102,43 @@ def film_look_grade_filter(film_look: str) -> str:
         return "eq=contrast=1.04:saturation=1.03,unsharp=5:5:0.45:5:5:0.0"
     # Default `kodak_35mm`: normalized shadow blacks, warm highlight rolloff, subtle 35mm Vision3 grain
     return "eq=contrast=1.05:saturation=1.03,colorbalance=rs=-0.01:bs=0.01:rh=0.03:gh=0.01:bh=-0.02,noise=alls=4:allf=t+u"
+
+
+def beat_reactive_fx_filter(
+    shot: ShotSpec,
+    beat_events: Optional[Sequence[BeatEvent]] = None,
+    genre: str = "",
+) -> str:
+    """Return comma-safe FFmpeg organic handheld camera breathing + downbeat/808 exposure pulse filter."""
+    low_g = (genre or "").lower()
+    calm = any(k in low_g for k in ("ballad", "gospel", "acoustic", "folk"))
+    amp_x = 7 if calm else 14
+    amp_y = 5 if calm else 9
+    ph = round((shot.position % 11) * 0.63, 2)
+    cam_breathe = (
+        f"scale=1984:1116:flags=lanczos,"
+        f"crop=1920:1080:x='32+{amp_x}*sin(2.15*t+{ph})':y='18+{amp_y}*cos(1.65*t+{ph})'"
+    )
+
+    # Cut-entry subtle anamorphic flash roll-off + up to 4 strongest downbeat/808 hits inside this shot
+    b_terms = ["0.036*exp(-t*22)"]
+    c_terms = ["1"]
+    if beat_events:
+        local_hits = [
+            round(e.time_sec - shot.start_sec, 3)
+            for e in beat_events
+            if e.strength >= 0.85 and (shot.start_sec + 0.08) <= e.time_sec <= (shot.end_sec - 0.08)
+        ]
+        for rel_t in local_hits[:4]:
+            dt = f"((t-{rel_t:.3f})/0.075)"
+            b_terms.append(f"0.044*exp(-{dt}*{dt})")
+            c_terms.append(f"0.055*exp(-{dt}*{dt})")
+
+    if calm and len(b_terms) == 1:
+        return cam_breathe
+    b_expr = "+".join(b_terms)
+    c_expr = "+".join(c_terms)
+    return f"{cam_breathe},eq=eval=frame:brightness='{b_expr}':contrast='{c_expr}'"
 
 
 def kinetic_lyric_filter(shot: ShotSpec, vertical: bool = False) -> str:
@@ -218,6 +255,14 @@ def write_approval_dashboard_html(
     reel_entries: List[Dict[str, str]],
 ) -> str:
     """Write a mobile-first (`390x844` verified) interactive clip approval dashboard in plain English."""
+    kind_labels = {
+        "vocal_performance": "Vocal",
+        "artist_action": "Artist Motion",
+        "dance_choreography": "Dance",
+        "duet_performance": "Duet",
+        "motion_transfer": "Vibe Transfer",
+        "cinema_action": "Cinema",
+    }
     shots_js = []
     for s in manifest.shots:
         p2 = f"{s.position:02d}"
@@ -227,7 +272,7 @@ def write_approval_dashboard_html(
                 "position": s.position,
                 "p2": p2,
                 "id": s.shot_id,
-                "kind": "Vocal" if s.kind.value == "vocal_performance" else "Action",
+                "kind": kind_labels.get(s.kind.value, "Cinema"),
                 "section": s.section,
                 "look": s.look_id or "Cinema",
                 "title": s.title.replace("\u2014", ":").replace("--", ":"),
@@ -243,6 +288,7 @@ def write_approval_dashboard_html(
                 ],
                 "face_sim": round(qa.face_min_similarity, 2) if qa else 1.0,
                 "beard_score": round(qa.beard_continuity_score, 2) if qa else 1.0,
+                "motion_score": round(qa.scene_motion_score, 2) if qa else 1.0,
                 "lip_sync": round(qa.lip_vocal_correlation, 2) if qa else 1.0,
                 "qa_passed": bool(qa.passed) if qa else True,
             }
@@ -586,7 +632,15 @@ def assemble_project_deliverables(
             raise FileNotFoundError(f"Missing clip for shot #{pos} ({s.shot_id}): {s.raw_clip_path}")
 
         grade_vf = film_look_grade_filter(getattr(manifest, "film_look", "kodak_35mm"))
-        vf_parts = [f"scale=1920:1080:flags=lanczos,fps={fps},tpad=stop_mode=clone:stop_duration=2", grade_vf]
+        if getattr(manifest, "beat_reactive_fx", True):
+            motion_vf = beat_reactive_fx_filter(
+                s,
+                beat_events=getattr(manifest, "beat_events", None),
+                genre=getattr(manifest, "genre", "") or manifest.artist.genre,
+            )
+            vf_parts = [f"fps={fps},tpad=stop_mode=clone:stop_duration=2", motion_vf, grade_vf]
+        else:
+            vf_parts = [f"scale=1920:1080:flags=lanczos,fps={fps},tpad=stop_mode=clone:stop_duration=2", grade_vf]
         if getattr(manifest, "burn_kinetic_lyrics", False):
             lyr_vf = kinetic_lyric_filter(s, vertical=False)
             if lyr_vf:

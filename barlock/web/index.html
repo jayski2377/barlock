@@ -402,7 +402,7 @@
           <div>
             <label class="fld-lbl">CHOREOGRAPHY &amp; STAGE MOVEMENT</label>
             <select id="upChoreoMode">
-              <option value="none">Vocal Performance &amp; Cinema Cuts</option>
+              <option value="none">Expressive Vocal &amp; Hand Swagger (Auto)</option>
               <option value="afrobeats_footwork">Full-Body Dance : Afrobeats &amp; Amapiano Footwork</option>
               <option value="hiphop_bounce">Full-Body Dance : Hip-Hop &amp; Street Bounce</option>
               <option value="latin_urbano_step">Full-Body Dance : Latin, Reggaeton &amp; Salsa Step</option>
@@ -411,13 +411,27 @@
               <option value="country_stage_step">Full-Body Dance : Country Live Stage Two-Step</option>
             </select>
           </div>
+          <div>
+            <label class="fld-lbl">CAST, CROWD &amp; SCENE LIFE</label>
+            <select id="upCastMode">
+              <option value="auto">Smart Director Mix (Crowd &amp; Cast on Hooks)</option>
+              <option value="vip_cast_and_party">VIP Party, Glamour Cast &amp; Crew Energy</option>
+              <option value="crowd_and_stage">Live Concert Stage, Crowd &amp; Band Energy</option>
+              <option value="lead_costar_story">Lead Co-Star Storyline &amp; Chemistry</option>
+              <option value="solo_intimate">Solo Intimate Performance Only</option>
+            </select>
+          </div>
           <div style="grid-column: 1 / -1;">
             <label class="fld-lbl">STORY, SCENE DIRECTION &amp; LYRIC MOOD (AUTO-FILLED BY CHAT DIRECTOR OR TYPE DIRECTLY)</label>
-            <textarea id="upBrief" placeholder="Describe the story, culture, locations, camera energy, dance breaks, or duet moments across verses and chorus hooks..."></textarea>
+            <textarea id="upBrief" placeholder="Describe the story, culture, locations, camera energy, VIP party cast, dance breaks, or duet moments across verses and chorus hooks..."></textarea>
           </div>
         </div>
 
         <div style="display:flex;flex-wrap:wrap;gap:18px;align-items:center;margin-top:12px;">
+          <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-size:14px;color:#E5E7EB;">
+            <input type="checkbox" id="upBeatFx" checked style="width:20px;min-height:20px;">
+            Beat-reactive 808 &amp; downbeat camera punch and handheld breathing
+          </label>
           <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-size:14px;color:#E5E7EB;">
             <input type="checkbox" id="upBurnLyrics" style="width:20px;min-height:20px;">
             Burn rhythm-synced lyric captions onto 9:16 TikTok &amp; Reels cuts
@@ -429,8 +443,20 @@
         </div>
 
         <details class="adv-box" id="duetAndDanceBox">
-          <summary data-open-hint="+ Duet Singer &amp; Dance Video">Featured Duet Vocalist &amp; Custom Reference Dance Video</summary>
+          <summary data-open-hint="+ Vibe Camera, Duet &amp; Dance">Record 15s Camera Vibe, Duet Vocalist &amp; Reference Dance Video</summary>
           <div class="upload-grid" style="margin-top:12px;">
+            <div>
+              <label class="fld-lbl">15-SECOND PERSONAL VIBE CAPTURE (CAMERA OR VIDEO)</label>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button type="button" class="btn btn-gold" id="recVibeBtn" onclick="toggleVibeRecorder()" style="min-height:46px;flex:1 1 auto;">Record 15s Vibe on Camera</button>
+              </div>
+              <video id="vibePreview" muted playsinline style="display:none;width:100%;margin-top:8px;border:1px solid #A855F7;aspect-ratio:16/9;object-fit:cover;"></video>
+              <div id="vibeNote" class="mono" style="font-size:11px;color:#34D399;margin-top:4px;">Optional: nod and gesture on camera for 15s to transfer your exact vibe, or leave blank for automatic stage motion.</div>
+            </div>
+            <div>
+              <label class="fld-lbl">OR UPLOAD PERFORMANCE VIBE CLIP (.MP4 / .MOV / .WEBM)</label>
+              <input type="file" id="upVibeVideo" accept=".mp4,.mov,.webm">
+            </div>
             <div>
               <label class="fld-lbl">FEATURED ARTIST OR DUET PARTNER NAME</label>
               <input type="text" id="upCoArtist" placeholder="Leave blank for solo (e.g. Elena Cruz)">
@@ -503,7 +529,7 @@
           <thead>
             <tr>
               <th>Capability</th>
-              <th class="win">BARLOCK STUDIO (v0.4)</th>
+              <th class="win">BARLOCK STUDIO (v0.5)</th>
               <th>Freebeat.ai</th>
               <th>OpenArt</th>
               <th>Hedra / Kling</th>
@@ -511,29 +537,29 @@
           </thead>
           <tbody>
             <tr>
-              <td>Genre, Culture &amp; Chat Direction</td>
-              <td class="win"><span>Live Chat Director + 8 Culture Worlds + Social Link Intake</span></td>
+              <td>Genre, Cast &amp; Chat Direction</td>
+              <td class="win"><span>Live Chat Director + 8 Culture Worlds + VIP Crowd &amp; Co-Star Modes</span></td>
               <td>Chat prompt, generic scenes</td>
               <td>Manual per-shot prompting</td>
               <td>No song-wide director</td>
             </tr>
             <tr>
               <td>Vocal Lip Sync &amp; 2-Singer Duets</td>
-              <td class="win"><span>5-Stem Dry Vocal + 20ms M/B/P Lip Lock + 2-Singer MultiTalk Duets</span></td>
+              <td class="win"><span>5-Stem Dry Vocal + 20ms M/B/P Lip Lock + Crowd-Safe Face Match</span></td>
               <td>Single face, loose wet sync</td>
               <td>Silent video + separate dub pass</td>
               <td>Single singer, drifts on duets</td>
             </tr>
             <tr>
-              <td>Full-Body Dance Choreography</td>
-              <td class="win"><span>6 Genre Dance Styles + BPM-Locked Reference Video Transfer</span></td>
+              <td>Artist Motion, Hands &amp; Dance</td>
+              <td class="win"><span>Built-In Rap &amp; Stage Motion + 15s Camera Vibe Capture + 6 Dance Styles</span></td>
               <td>Random waist-up sway</td>
               <td>Unaligned to song BPM</td>
               <td>Short clip only, off-beat</td>
             </tr>
             <tr>
-              <td>Color Grade &amp; Cinema Texture</td>
-              <td class="win"><span>Unified 35mm / 16mm Film Color Grade &amp; Sensor Grain</span></td>
+              <td>Cinema Action &amp; Beat Impact</td>
+              <td class="win"><span>720p 24fps Action Engine + 808 Beat Camera Punch + 35mm Film Grade</span></td>
               <td>Mismatched clip contrast</td>
               <td>Plastic ungraded clips</td>
               <td>Raw isolated clips</td>
@@ -824,6 +850,10 @@ function applyTreatmentToForm(tr) {
     const csel = document.getElementById('upChoreoMode');
     if (Array.from(csel.options).some(o => o.value === tr.choreography_mode)) csel.value = tr.choreography_mode;
   }
+  if (tr.cast_mode) {
+    const castSel = document.getElementById('upCastMode');
+    if (castSel && Array.from(castSel.options).some(o => o.value === tr.cast_mode)) castSel.value = tr.cast_mode;
+  }
   if (tr.co_artist_name) {
     document.getElementById('upCoArtist').value = tr.co_artist_name;
     const dbox = document.getElementById('duetAndDanceBox');
@@ -1037,6 +1067,49 @@ async function denyAndRerollCut() {
   flashStatus(d.ok ? ('Replaced Cut #' + activePosition + ' cleanly!') : (d.detail || 'Saved denied state.'));
 }
 
+let recordedVibeBlob = null;
+let vibeMediaRecorder = null;
+let vibeStream = null;
+let vibeStopTimer = null;
+
+async function toggleVibeRecorder() {
+  const btn = document.getElementById('recVibeBtn');
+  const vid = document.getElementById('vibePreview');
+  const note = document.getElementById('vibeNote');
+  if (vibeMediaRecorder && vibeMediaRecorder.state === 'recording') {
+    vibeMediaRecorder.stop();
+    return;
+  }
+  try {
+    vibeStream = await navigator.mediaDevices.getUserMedia({ video: { width: 1280, height: 720, facingMode: 'user' }, audio: false });
+    vid.srcObject = vibeStream;
+    vid.style.display = 'block';
+    await vid.play();
+    const chunks = [];
+    const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp9') ? 'video/webm;codecs=vp9' : 'video/webm';
+    vibeMediaRecorder = new MediaRecorder(vibeStream, { mimeType: mime });
+    vibeMediaRecorder.ondataavailable = e => { if (e.data && e.data.size > 0) chunks.push(e.data); };
+    vibeMediaRecorder.onstop = () => {
+      if (vibeStopTimer) clearTimeout(vibeStopTimer);
+      if (vibeStream) vibeStream.getTracks().forEach(t => t.stop());
+      recordedVibeBlob = new Blob(chunks, { type: 'video/webm' });
+      vid.srcObject = null;
+      vid.src = URL.createObjectURL(recordedVibeBlob);
+      vid.controls = true;
+      btn.textContent = 'Re-Record 15s Vibe';
+      note.textContent = 'Captured your 15s personal body and hand vibe! It will drive your performance cuts.';
+    };
+    vibeMediaRecorder.start();
+    btn.textContent = 'Stop Recording (15s)...';
+    note.textContent = 'Recording! Nod on the beat and move your hands naturally for up to 15 seconds...';
+    vibeStopTimer = setTimeout(() => {
+      if (vibeMediaRecorder && vibeMediaRecorder.state === 'recording') vibeMediaRecorder.stop();
+    }, 15000);
+  } catch (err) {
+    note.textContent = 'Camera permission declined or unavailable. Upload a short .mp4/.mov clip or use automatic stage motion.';
+  }
+}
+
 async function submitStudioUpload(ev, runMode) {
   if (ev) ev.preventDefault();
   const fd = new FormData();
@@ -1064,11 +1137,19 @@ async function submitStudioUpload(ev, runMode) {
   }
   const choreoVid = document.getElementById('upChoreoVideo').files[0];
   if (choreoVid) fd.append('choreography_video', choreoVid);
+  const vibeFile = document.getElementById('upVibeVideo').files[0];
+  if (vibeFile) {
+    fd.append('vibe_video', vibeFile);
+  } else if (recordedVibeBlob) {
+    fd.append('vibe_video', recordedVibeBlob, 'camera_vibe.webm');
+  }
   fd.append('social_links', socialLinks);
   fd.append('stage_name', document.getElementById('upArtist').value);
   fd.append('co_artist_name', document.getElementById('upCoArtist').value);
   fd.append('co_artist_wardrobe', document.getElementById('upCoWardrobe').value);
   fd.append('choreography_mode', document.getElementById('upChoreoMode').value);
+  fd.append('cast_mode', document.getElementById('upCastMode').value);
+  fd.append('beat_reactive_fx', document.getElementById('upBeatFx').checked ? 'true' : 'false');
   fd.append('song_title', document.getElementById('upTitle').value);
   fd.append('produced_by', document.getElementById('upProd').value);
   fd.append('customer_email', document.getElementById('upEmail').value);

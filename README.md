@@ -1,25 +1,25 @@
-# BarLock (`v0.4.0` | Apache 2.0)
+# BarLock (`v0.5.0` | Apache 2.0)
 
 Open-source chat-directed, beat-locked, and artist-locked vocal music video studio for every genre and culture by Jay Zilla Productions.
 
 ## Why Artists & Labels Choose BarLock Over Closed Music Video Apps
 
 Closed apps (`Freebeat.ai`, `Hedra`, `OpenArt`, `Kling`, `Neural Frames`) fail independent artists and labels in five ways:
-1. They paste blurry mouth boxes onto silent clips or run loose sync over wet mixes, dropping facial hair under sunglasses and drifting across camera angles.
-2. They cannot stage two singers side by side in a shared widescreen duet shot without swapping mouths onto the wrong person, and their dance clips drift off the song's BPM.
-3. They render isolated clips with mismatched white balance and plastic skin instead of unifying the entire song under one 35mm or 16mm film color grade.
-4. They lack a song-wide Creative Director that adapts camera pacing, directional lighting, and tactile B-roll across R&B, Country, Latin, Afrobeats, Pop, Rock, Gospel, and Hip-Hop.
+1. They paste blurry mouth boxes onto silent clips or start from stiff portrait cutouts, freezing the artist's torso and hands while dropping facial hair under sunglasses.
+2. They force empty rooms because background crowds confuse single-box face detectors, and they cannot stage two singers side by side without swapping mouths.
+3. They render isolated clips with mismatched white balance instead of unifying the entire song under one 35mm or 16mm film color grade with beat-reactive 808 camera impact.
+4. They lack a song-wide Creative Director that interleaves expressive vocal bars with non-singing artist lifestyle motion, party cast, and moving-camera story cuts across R&B, Country, Latin, Afrobeats, Pop, Rock, Gospel, and Hip-Hop.
 5. They burn paid credits on failed takes and force artists to re-roll entire sequences.
 
-BarLock (`v0.4.0`) solves all five problems on 100% commercial-safe open-weight models (`Apache 2.0`, `MIT`, and `BSD`):
+BarLock (`v0.5.0`) solves all five problems on 100% commercial-safe open-weight models (`Apache 2.0`, `MIT`, and `BSD`):
 
-1. Conversational Creative Director & Social Link Intake (`Gemini` / `Ollama` + public `oEmbed`/`OpenGraph`) lets artists upload audio and photos or paste Spotify, YouTube, TikTok, Instagram, SoundCloud, or Suno links, then chat in plain English about their genre, culture, era, wardrobe, dance choreography, or featured duet partner.
-2. Five-stem dry solo vocal isolation (`BS-RoFormer`, `Mel-Band-RoFormer DeReverb`, and `Demucs-FT`) strips drums, bass, ad-libs, and room echo before timing or video generation begins.
-3. Twenty-millisecond mouth-sound alignment (`faster-whisper` and `torchaudio MMS_FA`) marks exact `M`, `B`, and `P` lip closures alongside sustained singing vowels across the full song.
-4. Full-Body Dance Choreography Mode (`Wan2.2-Animate-14B` + `Wan2.2-S2V-14B` pose drive) pairs 6 genre dance presets (`Afrobeats Footwork`, `Hip-Hop Street Bounce`, `Latin & Salsa Step`, `Pop Arena`, `90s R&B Groove`, `Country Two-Step`) with optical-flow BPM tempo matching for custom uploaded reference dance videos.
-5. Multi-Singer Duet & Feature Mode (`MeiGen-AI/MeiGen-MultiTalk` + acoustic voiceprint diarization) clusters verses and hooks between lead and featured vocalists, composites dual-locked `16:9` two-shots, and binds left and right vocal stems to each singer's spatial region.
-6. Multi-photo character training (`unsloth/FLUX.1-schnell` + `peft` LoRA), a 3-gate face check (`YuNet` + `AuraFace-v1`), 2x neural super-resolution (`RealESRGAN_x2plus`), and unified master film color grading (`35mm Kodak`, `16mm Vintage`, `Golden Hour`, `Neon Noir`, `Crisp 4K`).
-7. Complete commercial release deliverables & SaaS conversion funnel: Free 15-second chorus hook preview, full `16:9` 1080p master, 4 face-centered `9:16` vertical shorts (with optional burned-in kinetic lyrics), 8-second `9:16` Spotify Canvas loop, Premiere Pro / DaVinci Resolve FCPXML timeline, Stripe checkout (`$19` Single, `$45` 3-Pack, `$39/mo` Indie Pro, `$149/mo` Label Roster), and unified CRM lead capture.
+1. Conversational Creative Director & Social Link Intake (`Gemini` / `Ollama` + public `oEmbed`/`OpenGraph`) lets artists upload audio and photos or paste Spotify, YouTube, TikTok, Instagram, SoundCloud, or Suno links, then chat in plain English about their genre, culture, VIP party cast, wardrobe, dance choreography, or featured duet partner.
+2. Five-stem dry solo vocal isolation (`BS-RoFormer`, `Mel-Band-RoFormer DeReverb`, and `Demucs-FT`) and 20ms mouth-sound alignment (`faster-whisper` and `torchaudio MMS_FA`) mark exact `M`, `B`, and `P` lip closures across the full song.
+3. Built-In Real-Human Performance Motion Library + 15-Second Camera Vibe Capture (`dw-ll_ucoco_384.onnx` 133-point `AAPose` retargeting + `Wan2.2-S2V-14B` pose drive + `Wan2.2-Animate-14B`) drives authentic shoulder bounce, torso lean, expressive hand gestures, and 6 full-body genre dance styles locked to the song's BPM, or transfers an artist's own 15-second phone/webcam vibe directly onto a 35mm cinema set.
+4. Dynamic Hit-Video Story Pacing & Dedicated 720p 24fps Action Engine (`Wan2.2-TI2V-5B` + `Wan2.2-I2V-A14B`) interleaves vocal hooks with non-singing artist lifestyle motion (walking toward tracking cameras, stepping out of cars, VIP lounges), crowd/co-star scenes, and sweeping B-roll.
+5. Crowd-Safe Multi-Face Identity Lock & Multi-Singer Duet Mode (`YuNet` + `AuraFace-v1` target matching + `MeiGen-MultiTalk`) locks the artist's face, jawline beard, and headwear even inside packed club crowds, plus dual-locked `16:9` duet two-shots.
+6. Neural 1080p super-resolution (`RealESRGAN_x2plus`), beat-reactive 808 & downbeat camera micro-punch and flash polish, unified master film grading (`35mm Kodak`, `16mm Vintage`, `Golden Hour`, `Neon Noir`, `Crisp 4K`), and serverless scale-to-zero multi-region A100 cloud GPU fulfillment.
+7. Complete commercial release deliverables & SaaS conversion funnel: Free 15-second chorus hook preview, full `16:9` 1080p master, 4 face-centered `9:16` vertical shorts, 8-second `9:16` Spotify Canvas loop, Premiere Pro / DaVinci Resolve FCPXML timeline, Stripe checkout (`$19` Single, `$45` 3-Pack, `$39/mo` Indie Pro, `$149/mo` Label Roster), and unified CRM lead capture.
 
 ## Permissive Commercial License Stack
 

@@ -45,6 +45,11 @@ from barlock.synthesis.choreography import (
 )
 from barlock.synthesis.duet import prepare_duet_speaker_stems, run_multitalk_duet_synthesis
 from barlock.synthesis.lora_merge import merge_lora_safetensors_in_place, unmerge_lora_records
+from barlock.synthesis.motion_library import (
+    PERFORMANCE_MOTION_STYLES,
+    render_retargeted_wan_pose_mp4,
+    select_vocal_motion_style,
+)
 from barlock.synthesis.upscale import NeuralVideoUpscaler
 
 
@@ -110,6 +115,14 @@ def compose_shot_prompt(
             f"Crisp footwork locked to the beat, zero text or logos."
         )
 
+    if shot.kind == ShotKind.ARTIST_ACTION:
+        beard_txt = f" Keep {active_artist.facial_hair_notes} sharp and unchanged." if active_artist.facial_hair_notes else ""
+        return (
+            f"Single unbroken live-action 35mm anamorphic music video lifestyle action shot of {active_artist.trigger_token}, no scene cuts. "
+            f"{shot.camera_motion}. {active_artist.stage_name} {wardrobe_txt}, {shot.environment_prompt}.{beard_txt} "
+            f"Fluid natural human walking and body motion, rich directional cinema lighting, natural film grain, zero text or logos."
+        )
+
     head_top_rule = "with full headwear crown clearly visible" if active_artist.require_headwear else "with full head and hair clearly framed"
     framing_txt = (
         f"Waist-up medium wide 35mm framing {head_top_rule} and torso visible"
@@ -117,23 +130,26 @@ def compose_shot_prompt(
         else f"Three-quarter medium 35mm framing {head_top_rule}"
     )
 
+    eff_style = shot.motion_style or select_vocal_motion_style(active_artist.genre, active_artist.vocal_delivery, shot.position, shot.section)
+    gesture_cue = PERFORMANCE_MOTION_STYLES.get(eff_style, PERFORMANCE_MOTION_STYLES["rap_point_handheld"])["prompt_cue"]
+
     delivery_low = f"{active_artist.vocal_delivery} {active_artist.genre}".lower()
     if any(k in delivery_low for k in ("rap", "hip-hop", "hip hop", "drill", "trap", "corrido")):
-        perf_txt = "performing expressive rhythmic vocals with natural head nod on the beat"
+        perf_txt = f"performing expressive rhythmic vocals while {gesture_cue}"
     elif any(k in delivery_low for k in ("r&b", "rnb", "soul", "ballad", "country", "folk", "gospel", "acoustic", "indie")):
-        perf_txt = "singing expressive melodic vocals with natural chest breathing, micro-expressions, and gentle sway"
+        perf_txt = f"singing expressive melodic vocals with natural chest breathing, micro-expressions, and {gesture_cue}"
     elif any(k in delivery_low for k in ("rock", "metal", "punk", "grunge", "alt")):
-        perf_txt = "belting passionate live vocals with raw stage intensity and natural head movement"
+        perf_txt = f"belting passionate live vocals with raw stage intensity and {gesture_cue}"
     elif any(k in delivery_low for k in ("afrobeat", "amapiano", "latin", "reggaeton", "pop", "dance")):
-        perf_txt = "singing expressive rhythmic vocals with charismatic groove and shoulder movement on the beat"
+        perf_txt = f"singing expressive rhythmic vocals with charismatic groove, shoulder movement, and {gesture_cue}"
     else:
-        perf_txt = "performing expressive lead vocals synchronized to the rhythm with natural breathing and eye blinks"
+        perf_txt = f"performing expressive lead vocals synchronized to the rhythm while {gesture_cue}"
 
     beard_txt = f" Keep {active_artist.facial_hair_notes} sharp and unchanged." if active_artist.facial_hair_notes else ""
     return (
         f"Single unbroken live-action 35mm music video performance shot of {active_artist.trigger_token}, no scene cuts. "
         f"{framing_txt}. {shot.camera_motion}. {active_artist.stage_name} {wardrobe_txt}, {perf_txt} "
-        f"in {shot.environment_prompt}.{beard_txt} Hands stay below chest level, "
+        f"in {shot.environment_prompt}.{beard_txt} Face and mouth stay clearly visible, "
         f"crisp natural teeth and lip articulation, zero text or logos."
     )
 
@@ -244,6 +260,7 @@ class LocalGPUSynthWorker:
 
         self._s2v_engine = None
         self._i2v_engine = None
+        self._ti2v_engine = None
         self._upscaler: Optional[NeuralVideoUpscaler] = None
 
     def _ensure_wan_sys_path(self) -> None:
@@ -264,6 +281,11 @@ class LocalGPUSynthWorker:
                 torch.cuda.empty_cache()
         if keep != "i2v" and self._i2v_engine is not None:
             self._i2v_engine = None
+            gc.collect()
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+        if keep != "ti2v" and self._ti2v_engine is not None:
+            self._ti2v_engine = None
             gc.collect()
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
@@ -401,6 +423,69 @@ class LocalGPUSynthWorker:
         self._s2v_engine = eng
         return self._s2v_engine
 
+    def _get_ti2v_engine(self):
+        if self._ti2v_engine is not None:
+            return self._ti2v_engine
+        self._unload_heavy_dit(keep="ti2v")
+        self._ensure_wan_sys_path()
+        import torch
+        from wan.configs import WAN_CONFIGS
+        from wan.modules.model import WanModel
+        from wan.textimage2video import WanTI2V
+
+        self._patch_loaded_wan_modules()
+        _orig_fp = WanModel.from_pretrained
+
+        def _safe_fp(cls_or_path, *args, **kwargs):
+            kwargs.pop("device_map", None)
+            kwargs.setdefault("low_cpu_mem_usage", True)
+            return _orig_fp(cls_or_path, *args, **kwargs)
+
+        WanModel.from_pretrained = _safe_fp
+        try:
+            ckpt_dir = self.weights_root / "Wan2.2-TI2V-5B"
+            cfg = WAN_CONFIGS["ti2v-5B"]
+            eng = WanTI2V(
+                config=cfg,
+                checkpoint_dir=str(ckpt_dir),
+                device_id=0,
+                rank=0,
+                t5_fsdp=False,
+                dit_fsdp=False,
+                use_sp=False,
+                t5_cpu=True,
+                init_on_cpu=True,
+                convert_model_dtype=True,
+            )
+        finally:
+            WanModel.from_pretrained = _orig_fp
+
+        self._patch_loaded_wan_modules()
+        _orig_te = eng.text_encoder
+        _t5_cache: Dict[str, list] = {}
+
+        def _fast_ti2v_t5(texts, _target_dev):
+            key = "||".join(texts)
+            if key in _t5_cache:
+                return [t.clone() for t in _t5_cache[key]]
+            dev = eng.device
+            torch.cuda.empty_cache()
+            try:
+                _orig_te.model.to(dev)
+                with torch.no_grad():
+                    res_gpu = _orig_te(texts, dev)
+                res_cpu = [t.detach().cpu() for t in res_gpu]
+            finally:
+                _orig_te.model.cpu()
+                torch.cuda.empty_cache()
+            if len(_t5_cache) < 64:
+                _t5_cache[key] = res_cpu
+            return [t.clone() for t in res_cpu]
+
+        eng.text_encoder = _fast_ti2v_t5
+        self._ti2v_engine = eng
+        return self._ti2v_engine
+
     def _get_i2v_engine(self):
         if self._i2v_engine is not None:
             return self._i2v_engine
@@ -505,21 +590,44 @@ class LocalGPUSynthWorker:
         s2v_area = 1024 * 576
 
         aligned_pose_mp4: Optional[str] = None
-        if shot.kind == ShotKind.DANCE_CHOREOGRAPHY:
-            src_drv = driver_video_mp4 or shot.driver_clip_path
-            if src_drv and os.path.exists(src_drv):
-                aligned_pose_mp4 = str(Path(tempfile.gettempdir()) / f"bl_dance_{shot.shot_id}_{seed}.mp4")
-                align_dance_driver_to_song_beat(
-                    driver_mp4=src_drv,
+        active_artist_for_pose = co_artist if (shot.performer_slot == "feature" and co_artist is not None) else artist
+        src_drv = driver_video_mp4 or shot.driver_clip_path
+        if shot.kind in (ShotKind.VOCAL_PERFORMANCE, ShotKind.MOTION_TRANSFER, ShotKind.DANCE_CHOREOGRAPHY):
+            is_fb = shot.kind == ShotKind.DANCE_CHOREOGRAPHY
+            style_key = (
+                (shot.choreography_style or "hiphop_bounce")
+                if is_fb
+                else (
+                    shot.motion_style
+                    or select_vocal_motion_style(
+                        active_artist_for_pose.genre,
+                        active_artist_for_pose.vocal_delivery,
+                        shot.position,
+                        shot.section,
+                    )
+                )
+            )
+            pose_tmp = str(Path(tempfile.gettempdir()) / f"bl_pose_{shot.shot_id}_{seed}.mp4")
+            try:
+                aligned_pose_mp4 = render_retargeted_wan_pose_mp4(
+                    keyframe_jpg=keyframe_jpg,
+                    out_mp4=pose_tmp,
+                    duration_sec=shot.duration_sec,
                     song_bpm=song_bpm,
                     shot_index=shot.position - 1,
-                    duration_frames=shot.duration_frames,
-                    out_mp4=aligned_pose_mp4,
-                    fps=25,
+                    motion_style=style_key,
+                    custom_driver_mp4=src_drv if (src_drv and os.path.exists(src_drv)) else None,
+                    full_body=is_fb,
+                    target_fps=16,
+                    width=1024,
+                    height=576,
                 )
+            except Exception as pose_exc:
+                print(f"[MotionDriver] Pose conditioning warning on {shot.shot_id}: {pose_exc}", flush=True)
+                aligned_pose_mp4 = None
 
         try:
-            if shot.kind == ShotKind.CINEMA_ACTION:
+            if shot.kind in (ShotKind.CINEMA_ACTION, ShotKind.ARTIST_ACTION):
                 if (self.weights_root / "Wan2.2-I2V-A14B").exists():
                     i2v = self._get_i2v_engine()
                     from PIL import Image
@@ -538,6 +646,27 @@ class LocalGPUSynthWorker:
                         offload_model=offload_flag,
                     )
                     self._save_wan_video_tensor(vid, tmp_raw, fps=16)
+                elif (self.weights_root / "Wan2.2-TI2V-5B").exists():
+                    ti2v = self._get_ti2v_engine()
+                    from PIL import Image
+
+                    img = Image.open(keyframe_jpg).convert("RGB")
+                    ti2v_fps = int(getattr(getattr(ti2v, "config", None), "sample_fps", 24))
+                    ti2v_frames = _valid_wan_i2v_frames(int(math.ceil((shot.duration_sec + 0.12) * ti2v_fps)))
+                    with torch.no_grad():
+                        vid = ti2v.generate(
+                            input_prompt=prompt,
+                            img=img,
+                            max_area=704 * 1280,
+                            frame_num=min(97, max(49, ti2v_frames)),
+                            shift=5.0,
+                            sample_solver="unipc",
+                            sampling_steps=20,
+                            guide_scale=5.0,
+                            seed=seed,
+                            offload_model=offload_flag,
+                        )
+                    self._save_wan_video_tensor(vid, tmp_raw, fps=ti2v_fps)
                 elif (self.weights_root / "Wan2.2-S2V-14B").exists():
                     s2v = self._get_s2v_engine()
                     sample_fps = int(getattr(getattr(s2v, "config", None), "sample_fps", 16))
@@ -612,25 +741,37 @@ class LocalGPUSynthWorker:
             elif (
                 shot.kind == ShotKind.DANCE_CHOREOGRAPHY
                 and aligned_pose_mp4 is not None
-                and (self.weights_root / "Wan2.2-Animate-14B").exists()
-                and (self.wan_repo / "generate.py").exists()
+                and (self.weights_root / "Wan2.2-Animate-14B-Diffusers").exists()
             ):
                 self._unload_heavy_dit(keep="none")
-                cmd = build_wan_animate_command(
-                    wan_repo=self.wan_repo,
-                    weights_root=self.weights_root,
-                    keyframe_jpg=keyframe_jpg,
-                    aligned_driver_mp4=aligned_pose_mp4,
-                    out_mp4=tmp_raw,
-                    seed=seed,
+                from diffusers import WanAnimatePipeline
+                from diffusers.utils import export_to_video, load_image, load_video
+
+                pipe = WanAnimatePipeline.from_pretrained(
+                    str(self.weights_root / "Wan2.2-Animate-14B-Diffusers"), torch_dtype=torch.bfloat16
                 )
-                proc = subprocess.run(cmd, capture_output=True, text=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-                if proc.returncode != 0:
-                    raise RuntimeError(f"Wan2.2-Animate-14B failed on {shot.shot_id}: {(proc.stderr or proc.stdout)[-500:]}")
+                if offload_flag:
+                    pipe.enable_model_cpu_offload()
+                else:
+                    pipe.to("cuda")
+                out_frames = pipe(
+                    image=load_image(keyframe_jpg),
+                    pose_video=load_video(aligned_pose_mp4),
+                    prompt=prompt,
+                    mode="animate",
+                    generator=torch.Generator("cpu").manual_seed(seed),
+                ).frames[0]
+                export_to_video(out_frames, tmp_raw, fps=16)
+                del pipe
+                gc.collect()
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
 
             elif (
-                shot.backend == SynthBackend.INFINITETALK_14B and (self.weights_root / "InfiniteTalk").exists()
-            ) or (driver_video_mp4 and shot.kind != ShotKind.DANCE_CHOREOGRAPHY):
+                (shot.backend == SynthBackend.INFINITETALK_14B or (driver_video_mp4 and shot.kind != ShotKind.DANCE_CHOREOGRAPHY))
+                and (self.weights_root / "InfiniteTalk").exists()
+                and (self.infinitetalk_repo / "generate_infinitetalk.py").exists()
+            ):
                 input_json = Path(tempfile.gettempdir()) / f"it_{shot.shot_id}_{seed}.json"
                 payload: Dict[str, object] = {"prompt": prompt, "cond_audio": {"person1": vocal_slice_wav}}
                 payload["cond_video"] = driver_video_mp4 if driver_video_mp4 else keyframe_jpg
@@ -747,11 +888,13 @@ class SelfHealingRenderOrchestrator:
         max_attempts: int = 3,
         co_artist: Optional[ArtistProfile] = None,
         choreography_video_path: str = "",
+        vibe_driver_video_path: str = "",
         song_bpm: float = 120.0,
     ):
         self.artist = artist
         self.co_artist = co_artist
         self.choreography_video_path = choreography_video_path
+        self.vibe_driver_video_path = vibe_driver_video_path
         self.song_bpm = song_bpm
         self.inspector = inspector
         self.dry_vocal_16k_path = dry_vocal_16k_path
@@ -768,18 +911,22 @@ class SelfHealingRenderOrchestrator:
             + qa.beard_continuity_score
             + qa.lip_vocal_correlation
             + 0.5 * qa.dance_beat_sync_score
+            + 0.35 * qa.scene_motion_score
         )
 
     def render_and_verify_shot(self, shot: ShotSpec, out_mp4: str, driver_video_mp4: Optional[str] = None) -> Tuple[str, QAResult]:
         if not shot.keyframe_path or not Path(shot.keyframe_path).exists():
             raise FileNotFoundError(f"Missing verified keyframe for {shot.shot_id}: {shot.keyframe_path}")
 
-        eff_driver = driver_video_mp4 or shot.driver_clip_path or (
-            self.choreography_video_path if shot.kind == ShotKind.DANCE_CHOREOGRAPHY and self.choreography_video_path else None
-        )
+        eff_driver = driver_video_mp4 or shot.driver_clip_path
+        if not eff_driver:
+            if shot.kind == ShotKind.DANCE_CHOREOGRAPHY and self.choreography_video_path:
+                eff_driver = self.choreography_video_path
+            elif shot.kind in (ShotKind.VOCAL_PERFORMANCE, ShotKind.MOTION_TRANSFER) and self.vibe_driver_video_path:
+                eff_driver = self.vibe_driver_video_path
 
         tmp_wav = None
-        if shot.kind != ShotKind.CINEMA_ACTION:
+        if shot.kind not in (ShotKind.CINEMA_ACTION, ShotKind.ARTIST_ACTION):
             tmp_wav = str(Path(tempfile.gettempdir()) / f"bl_voc_{shot.shot_id}.wav")
             slice_dry_vocal_wav(self.dry_vocal_16k_path, shot.start_sec, shot.duration_sec, tmp_wav)
 

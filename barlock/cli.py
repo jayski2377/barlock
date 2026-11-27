@@ -97,6 +97,7 @@ def cmd_plan_timeline(args: argparse.Namespace) -> None:
     words = [WordSpan(**w) for w in audio_info["words"]]
     ext_scenes = load_external_scene_manifest(args.scenes_json) if args.scenes_json else None
 
+    accents_out = []
     bpm, total_frames, total_dur, shots = build_beat_locked_timeline(
         master_audio_path=audio_info["master_audio"],
         dry_vocal_path=audio_info["stems"]["lead_dry"],
@@ -107,9 +108,13 @@ def cmd_plan_timeline(args: argparse.Namespace) -> None:
         genre=args.genre or artist.genre,
         culture_and_era=args.culture or artist.culture_and_era,
         film_look=args.film_look,
+        cast_mode=args.cast_mode,
         co_artist=co_artist,
         choreography_mode=args.choreography_mode,
         choreography_video_path=args.choreography_video,
+        vibe_driver_video_path=args.vibe_video,
+        pacing_style=args.pacing,
+        out_accents=accents_out,
         scene_concepts=ext_scenes,
         drums_path=audio_info["stems"].get("drums") or None,
         bass_path=audio_info["stems"].get("bass") or None,
@@ -125,8 +130,11 @@ def cmd_plan_timeline(args: argparse.Namespace) -> None:
         culture_and_era=args.culture or artist.culture_and_era,
         film_look=args.film_look,
         creative_brief=args.brief,
+        cast_mode=args.cast_mode,
         choreography_mode=args.choreography_mode,
         choreography_video_path=args.choreography_video,
+        vibe_driver_video_path=args.vibe_video,
+        beat_reactive_fx=not args.no_beat_fx,
         burn_kinetic_lyrics=args.burn_lyrics,
         fps=args.fps,
         total_frames=total_frames,
@@ -135,17 +143,19 @@ def cmd_plan_timeline(args: argparse.Namespace) -> None:
         stems=audio_info["stems"],
         artist=artist,
         co_artist=co_artist,
+        beat_events=accents_out,
         shots=shots,
         reels=reels,
     )
     mpath = out / "manifest.json"
     mpath.write_text(manifest.model_dump_json(indent=2), encoding="utf-8")
     perf_n = sum(1 for s in shots if s.kind.value == "vocal_performance")
+    act_n = sum(1 for s in shots if s.kind.value == "artist_action")
     dance_n = sum(1 for s in shots if s.kind.value == "dance_choreography")
     duet_n = sum(1 for s in shots if s.kind.value == "duet_performance")
     print(
         f"Planned {len(shots)} beat-snapped shots "
-        f"({perf_n} vocal, {dance_n} dance, {duet_n} duet, {bpm} BPM, {len(reels)} reels) -> {mpath}"
+        f"({perf_n} vocal, {act_n} artist-motion, {dance_n} dance, {duet_n} duet, {bpm} BPM, {len(reels)} reels) -> {mpath}"
     )
 
 
@@ -174,6 +184,7 @@ def cmd_render(args: argparse.Namespace) -> None:
         remote_api_key=os.environ.get("BARLOCK_WORKER_KEY", "").strip() or None,
         co_artist=manifest.co_artist,
         choreography_video_path=manifest.choreography_video_path,
+        vibe_driver_video_path=manifest.vibe_driver_video_path,
     )
     for s in manifest.shots:
         if args.only_shot and s.shot_id != args.only_shot:
@@ -258,8 +269,12 @@ def main() -> None:
     p_pl.add_argument("--genre", default="")
     p_pl.add_argument("--culture", default="")
     p_pl.add_argument("--film-look", default="kodak_35mm")
+    p_pl.add_argument("--cast-mode", default="auto")
     p_pl.add_argument("--choreography-mode", default="none")
     p_pl.add_argument("--choreography-video", default="")
+    p_pl.add_argument("--vibe-video", default="")
+    p_pl.add_argument("--pacing", default="chamuco_mix")
+    p_pl.add_argument("--no-beat-fx", action="store_true")
     p_pl.add_argument("--co-artist-profile", default="")
     p_pl.add_argument("--burn-lyrics", action="store_true")
     p_pl.add_argument("--brief", default="")

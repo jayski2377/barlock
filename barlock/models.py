@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 
 class ShotKind(str, Enum):
     VOCAL_PERFORMANCE = "vocal_performance"
+    ARTIST_ACTION = "artist_action"
     MOTION_TRANSFER = "motion_transfer"
     DANCE_CHOREOGRAPHY = "dance_choreography"
     DUET_PERFORMANCE = "duet_performance"
@@ -28,6 +29,7 @@ class SynthBackend(str, Enum):
     INFINITETALK_14B = "infinitetalk-14b"
     WAN_ANIMATE_14B = "wan2.2-animate-14b"
     MULTITALK_14B = "meigen-multitalk-14b"
+    WAN_TI2V_5B = "wan2.2-ti2v-5b"
     WAN_I2V_14B = "wan2.2-i2v-a14b"
 
 
@@ -118,6 +120,8 @@ class ShotSpec(BaseModel):
     active_vocal_ratio: float = 0.0
     performer_slot: str = "lead"
     choreography_style: str = ""
+    motion_style: str = ""
+    cast_mode: str = "auto"
     driver_clip_path: Optional[str] = None
     words: List[WordSpan] = Field(default_factory=list)
     keyframe_path: Optional[str] = None
@@ -137,6 +141,7 @@ class QAResult(BaseModel):
     lip_vocal_correlation: float
     bilabial_closure_score: float = 1.0
     dance_beat_sync_score: float = 1.0
+    scene_motion_score: float = 1.0
     silent_mouth_stillness: float
     failure_reasons: List[str] = Field(default_factory=list)
 
@@ -150,8 +155,11 @@ class ProjectManifest(BaseModel):
     culture_and_era: str = ""
     film_look: str = "kodak_35mm"
     creative_brief: str = ""
+    cast_mode: str = "auto"
     choreography_mode: str = "none"
     choreography_video_path: str = ""
+    vibe_driver_video_path: str = ""
+    beat_reactive_fx: bool = True
     burn_kinetic_lyrics: bool = False
     is_hook_preview: bool = False
     fps: int = 25
@@ -161,6 +169,7 @@ class ProjectManifest(BaseModel):
     stems: Dict[str, str] = Field(default_factory=dict)
     artist: ArtistProfile
     co_artist: Optional[ArtistProfile] = None
+    beat_events: List[BeatEvent] = Field(default_factory=list)
     shots: List[ShotSpec] = Field(default_factory=list)
     reels: List[ReelSpec] = Field(default_factory=list)
     qa_report: Dict[str, QAResult] = Field(default_factory=dict)

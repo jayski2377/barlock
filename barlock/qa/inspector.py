@@ -21,7 +21,39 @@ import numpy as np
 from barlock.audio.stems import compute_vocal_activity_curve
 from barlock.identity.vault import BiometricFaceEngine, score_beard_continuity
 from barlock.models import ArtistProfile, QAResult, ShotKind, ShotSpec
-from barlock.synthesis.choreography import score_dance_beat_sync
+from barlock.synthesis.choreography import compute_video_kinetic_curve, score_dance_beat_sync
+
+
+def score_scene_motion_energy(clip_mp4_path: str) -> float:
+    """Return `[0.0 .. 1.0]` optical-flow motion energy so frozen B-roll or frozen action shots fail QA."""
+    kin, _ = compute_video_kinetic_curve(clip_mp4_path, sample_hz=12.5)
+    if len(kin) < 4:
+        return 0.0
+    cap = cv2.VideoCapture(clip_mp4_path)
+    fps = float(cap.get(cv2.CAP_PROP_FPS) or 25.0)
+    total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+    step = max(1, int(round(fps / 12.5)))
+    raw_mags: List[float] = []
+    prev_g: Optional[np.ndarray] = None
+    idx = 0
+    while True:
+        ok, fr = cap.read()
+        if not ok or fr is None:
+            break
+        if idx % step == 0:
+            sm = cv2.resize(fr, (160, 90), interpolation=cv2.INTER_AREA)
+            gr = cv2.cvtColor(sm, cv2.COLOR_BGR2GRAY)
+            if prev_g is not None:
+                fl = cv2.calcOpticalFlowFarneback(prev_g, gr, None, 0.5, 2, 11, 2, 5, 1.1, 0)
+                raw_mags.append(float(np.percentile(np.hypot(fl[..., 0], fl[..., 1]), 85)))
+            prev_g = gr
+        idx += 1
+    cap.release()
+    if not raw_mags:
+        return 0.0
+    p85 = float(np.median(raw_mags))
+    # `p85 == 0.0` -> frozen image (`0.0`); `p85 >= 1.2 px/step` -> lively cinema camera/subject motion (`>= 0.85`)
+    return round(float(np.clip(p85 / 1.35, 0.0, 1.0)), 4)
 
 
 class ClipQualityInspector:
@@ -73,7 +105,7 @@ class ClipQualityInspector:
         cent = self.co_centroid if (target_artist == "feature" and self.co_artist is not None) else self.centroid
         ref_sig = self.co_lower_sig if (target_artist == "feature" and self.co_artist is not None) else self.ref_lower_sig
 
-        info = self.engine.analyze_frame(bgr)
+        info = self.engine.analyze_target_face(bgr, target_centroid=cent)
         if info is None:
             return {
                 "passed": False,
@@ -150,18 +182,23 @@ class ClipQualityInspector:
 
     def inspect_clip(self, shot: ShotSpec, clip_mp4_path: str, dry_vocal_16k_path: Optional[str] = None) -> QAResult:
         if shot.kind == ShotKind.CINEMA_ACTION:
+            mot_score = score_scene_motion_energy(clip_mp4_path)
+            c_reasons: List[str] = []
+            if mot_score < 0.16:
+                c_reasons.append(f"Cinema cutaway clip is nearly static (motion={mot_score:.2f} < 0.16)")
             return QAResult(
                 shot_id=shot.shot_id,
                 position=shot.position,
-                passed=True,
+                passed=(len(c_reasons) == 0),
                 face_min_similarity=1.0,
                 face_mean_similarity=1.0,
                 beard_continuity_score=1.0,
                 headwear_color_ok=True,
                 lip_vocal_correlation=1.0,
                 bilabial_closure_score=1.0,
+                scene_motion_score=mot_score,
                 silent_mouth_stillness=1.0,
-                failure_reasons=[],
+                failure_reasons=c_reasons,
             )
 
         cap = cv2.VideoCapture(clip_mp4_path)
@@ -201,6 +238,7 @@ class ClipQualityInspector:
 
         is_duet = shot.kind == ShotKind.DUET_PERFORMANCE
         is_dance = shot.kind == ShotKind.DANCE_CHOREOGRAPHY
+        is_artist_action = shot.kind == ShotKind.ARTIST_ACTION
         is_feature = shot.performer_slot == "feature" and self.co_artist is not None
         active_prof = self.co_artist if is_feature and self.co_artist is not None else self.artist
         active_cent = self.co_centroid if is_feature and self.co_artist is not None else self.centroid
@@ -221,7 +259,7 @@ class ClipQualityInspector:
             if not ok or bgr is None:
                 break
             need_full = idx in sample_indices
-            need_mouth = (idx % step) == 0 or (idx in bilabial_frames) or (idx in vowel_frames)
+            need_mouth = (not is_artist_action) and ((idx % step) == 0 or (idx in bilabial_frames) or (idx in vowel_frames))
             if need_full or need_mouth:
                 if is_duet:
                     faces = self.engine.analyze_all_faces(bgr, score_thr=0.35)
@@ -240,15 +278,15 @@ class ClipQualityInspector:
                             if len(faces) >= 2 and self.co_centroid is not None:
                                 co_sims.append(float(np.dot(faces[-1]["embedding"], self.co_centroid)))
                 else:
-                    info = self.engine.analyze_frame(bgr)
+                    info = self.engine.analyze_target_face(bgr, target_centroid=active_cent)
                     if info is not None:
                         ap = float(info["mouth_aperture"])
-                        if (idx % step) == 0:
+                        if need_mouth and (idx % step) == 0:
                             mouth_times.append(idx / fps)
                             mouth_vals.append(ap)
-                        if idx in bilabial_frames:
+                        if need_mouth and idx in bilabial_frames:
                             bilabial_apertures.append(ap)
-                        if idx in vowel_frames:
+                        if need_mouth and idx in vowel_frames:
                             vowel_apertures.append(ap)
                         if need_full:
                             if active_cent is not None:
@@ -269,7 +307,7 @@ class ClipQualityInspector:
             idx += 1
         cap.release()
 
-        req_face_sim = min(self.min_face_sim, 0.56) if is_dance else self.min_face_sim
+        req_face_sim = min(self.min_face_sim, 0.58) if (is_dance or is_artist_action) else self.min_face_sim
         reasons: List[str] = []
         if not sims and active_cent is not None:
             reasons.append("No recognizable face detected across sampled frames")
@@ -295,8 +333,9 @@ class ClipQualityInspector:
             if (is_duet or is_dance)
             else (round(float(np.median(beard_scores)), 4) if beard_scores else (0.0 if active_prof.has_jawline_beard else 1.0))
         )
-        if not is_duet and not is_dance and active_prof.has_jawline_beard and active_sig is not None and beard_min < self.min_beard_score:
-            reasons.append(f"Jawline chinstrap beard continuity failed ({beard_min:.3f} < {self.min_beard_score:.2f})")
+        req_beard_clip = max(0.62, self.min_beard_score - 0.08) if is_artist_action else self.min_beard_score
+        if not is_duet and not is_dance and active_prof.has_jawline_beard and active_sig is not None and beard_min < req_beard_clip:
+            reasons.append(f"Jawline chinstrap beard continuity failed ({beard_min:.3f} < {req_beard_clip:.2f})")
 
         hat_ok = (
             True
@@ -306,6 +345,10 @@ class ClipQualityInspector:
         if not is_duet and active_prof.require_headwear and not hat_ok:
             reasons.append(f"Headwear color rule violated (expected {active_prof.allowed_headwear_colors})")
 
+        scene_motion = score_scene_motion_energy(clip_mp4_path)
+        if is_artist_action and scene_motion < 0.18:
+            reasons.append(f"Artist action shot is too static (motion={scene_motion:.2f} < 0.18)")
+
         dance_sync = 1.0
         if is_dance:
             dance_sync = score_dance_beat_sync(clip_mp4_path, dry_vocal_16k_path, shot.start_sec, shot.duration_sec)
@@ -314,7 +357,7 @@ class ClipQualityInspector:
 
         # Phoneme-level bilabial closure score (`open_vowel` aperture vs `bilabial_closure` M/B/P aperture)
         bilabial_score = 1.0
-        if not is_dance and len(bilabial_apertures) >= 2 and len(vowel_apertures) >= 2:
+        if not is_dance and not is_artist_action and len(bilabial_apertures) >= 2 and len(vowel_apertures) >= 2:
             b_med = float(np.percentile(bilabial_apertures, 40))
             v_med = float(np.percentile(vowel_apertures, 75))
             diff = v_med - b_med
@@ -323,9 +366,9 @@ class ClipQualityInspector:
                 reasons.append(f"Lips failed to close on M/B/P bilabials relative to vowels (score={bilabial_score:.2f})")
 
         # Correlate optical mouth-aperture dynamics against dry vocal activity in `[shot.start_sec, shot.end_sec]`
-        lip_corr = 0.5
+        lip_corr = 1.0 if (is_dance or is_artist_action) else 0.5
         stillness = 1.0
-        if not is_dance and dry_vocal_16k_path and Path(dry_vocal_16k_path).exists() and len(mouth_vals) >= 6:
+        if not is_dance and not is_artist_action and dry_vocal_16k_path and Path(dry_vocal_16k_path).exists() and len(mouth_vals) >= 6:
             wav, _ = librosa.load(
                 dry_vocal_16k_path,
                 sr=16000,
@@ -386,6 +429,7 @@ class ClipQualityInspector:
             lip_vocal_correlation=round(lip_corr, 4),
             bilabial_closure_score=bilabial_score,
             dance_beat_sync_score=dance_sync,
+            scene_motion_score=scene_motion,
             silent_mouth_stillness=stillness,
             failure_reasons=reasons,
         )

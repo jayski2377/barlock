@@ -31,6 +31,7 @@ from barlock.models import (
 )
 from barlock.synthesis.choreography import CHOREOGRAPHY_PRESETS, infer_choreography_preset_for_genre
 from barlock.synthesis.duet import diarize_duet_windows
+from barlock.synthesis.motion_library import select_vocal_motion_style
 
 
 def detect_musical_accents(
@@ -165,9 +166,13 @@ def build_beat_locked_timeline(
     genre: str = "",
     culture_and_era: str = "",
     film_look: str = "kodak_35mm",
+    cast_mode: str = "auto",
     co_artist: ArtistProfile | None = None,
     choreography_mode: str = "none",
     choreography_video_path: str = "",
+    vibe_driver_video_path: str = "",
+    pacing_style: str = "chamuco_mix",
+    out_accents: List[BeatEvent] | None = None,
     scene_concepts: Sequence[dict] | None = None,
     drums_path: str | None = None,
     bass_path: str | None = None,
@@ -178,6 +183,9 @@ def build_beat_locked_timeline(
 ) -> Tuple[float, int, float, List[ShotSpec]]:
     """Build a complete zero-drift `ShotSpec` cut list snapped to musical accents and lyric scenes."""
     bpm, total_frames, total_dur, accents = detect_musical_accents(master_audio_path, drums_path, bass_path, fps=fps)
+    if out_accents is not None:
+        out_accents.clear()
+        out_accents.extend(accents)
     # Adapt default shot breathing room for slower melodic genres (R&B, Country, Soul, Gospel) vs rapid rap/dance cuts
     style_blob = f"{genre} {artist.genre} {culture_and_era} {creative_brief}".lower()
     if min_shot_sec == 1.92 and any(k in style_blob for k in ("ballad", "r&b", "rnb", "soul", "country", "gospel", "acoustic", "folk")):
@@ -227,9 +235,11 @@ def build_beat_locked_timeline(
 
     cut_frames.append(total_frames)
 
-    # First pass: compute exact vocal activity and lyric slice for each beat-locked window
+    # First pass: compute exact vocal activity, lyric slice, and dynamic CHAMUCO-style shot mix (~42% vocal / ~58% lifestyle+story)
     raw_windows: List[Dict[str, object]] = []
-    for idx in range(len(cut_frames) - 1):
+    n_cuts = len(cut_frames) - 1
+    consec_vocal = 0
+    for idx in range(n_cuts):
         sf0, ef0 = cut_frames[idx], cut_frames[idx + 1]
         df = ef0 - sf0
         s0 = round(sf0 / float(fps), 4)
@@ -243,7 +253,26 @@ def build_beat_locked_timeline(
 
         shot_words = [w for w in words if w.end_sec > s0 + 0.04 and w.start_sec < s1 - 0.04]
         lyric_line = " ".join(w.word for w in shot_words).strip()
-        is_vocal = bool(voc_ratio >= 0.24 and len(shot_words) >= 2)
+        has_vocals = bool(voc_ratio >= 0.24 and len(shot_words) >= 2)
+        frac = idx / float(max(1, n_cuts))
+        in_hook = (0.22 <= frac <= 0.36) or (0.54 <= frac <= 0.68) or (0.78 <= frac <= 0.88)
+
+        if not has_vocals:
+            w_kind = "artist_action" if (idx > 0 and idx % 3 == 1) else "cinema_action"
+            consec_vocal = 0
+        elif pacing_style == "vocal_heavy":
+            w_kind = "vocal_performance"
+            consec_vocal += 1
+        else:
+            # CHAMUCO hit-video pacing: never stack >2 talking-head cuts back-to-back; weave artist_action & cinema_action!
+            max_consec = 2 if in_hook else 1
+            if consec_vocal >= max_consec:
+                w_kind = "artist_action" if (idx % 2 == 1) else "cinema_action"
+                consec_vocal = 0
+            else:
+                w_kind = "vocal_performance"
+                consec_vocal += 1
+
         raw_windows.append(
             {
                 "sf0": sf0,
@@ -257,7 +286,7 @@ def build_beat_locked_timeline(
                 "active_vocal_ratio": round(voc_ratio, 3),
                 "words": shot_words,
                 "lyric_text": lyric_line,
-                "kind": "vocal_performance" if is_vocal else "cinema_action",
+                "kind": w_kind,
             }
         )
 
@@ -273,6 +302,7 @@ def build_beat_locked_timeline(
             genre=genre or artist.genre,
             culture_and_era=culture_and_era or artist.culture_and_era,
             film_look=film_look,
+            cast_mode=cast_mode,
         )
 
     looks = artist.wardrobe_looks or []
@@ -290,14 +320,20 @@ def build_beat_locked_timeline(
         concept = planned_scenes[idx]
         pos = idx + 1
         sid = str(concept.get("shot_id") or f"bl_{pos:03d}")
-        is_vocal = win["kind"] == "vocal_performance"
+        explicit_kind = str(concept.get("kind") or "").strip().lower()
+        w_kind = explicit_kind if explicit_kind in ("vocal_performance", "artist_action", "cinema_action", "dance_choreography", "duet_performance") else str(win["kind"])
+        is_vocal = w_kind == "vocal_performance"
+        is_artist_act = w_kind == "artist_action"
         slot = duet_slots[idx] if idx < len(duet_slots) else "lead"
 
-        is_duet_cut = bool(is_vocal and co_artist is not None and slot == "duet")
+        is_duet_cut = bool((is_vocal or w_kind == "duet_performance") and co_artist is not None and slot == "duet")
         is_dance_cut = bool(
-            eff_choreo != "none"
-            and not is_duet_cut
-            and ((is_vocal and (idx + 1) % 3 == 0) or (not is_vocal and idx % 2 == 1))
+            w_kind == "dance_choreography"
+            or (
+                eff_choreo != "none"
+                and not is_duet_cut
+                and ((is_vocal and (idx + 1) % 3 == 0) or (not is_vocal and idx % 2 == 1))
+            )
         )
 
         if is_duet_cut:
@@ -327,6 +363,7 @@ def build_beat_locked_timeline(
                     lyric_text=str(win["lyric_text"]),
                     active_vocal_ratio=float(win["active_vocal_ratio"]),  # type: ignore[arg-type]
                     performer_slot="duet",
+                    cast_mode=cast_mode,
                     words=list(win["words"]),  # type: ignore[arg-type]
                 )
             )
@@ -358,15 +395,50 @@ def build_beat_locked_timeline(
                     active_vocal_ratio=float(win["active_vocal_ratio"]),  # type: ignore[arg-type]
                     performer_slot=perf_slot,
                     choreography_style=eff_choreo,
+                    cast_mode=cast_mode,
                     driver_clip_path=choreography_video_path or None,
+                    words=list(win["words"]),  # type: ignore[arg-type]
+                )
+            )
+        elif is_artist_act:
+            perf_slot = "feature" if (slot == "feature" and co_artist is not None) else "lead"
+            active_looks = co_looks if perf_slot == "feature" else looks
+            explicit_look = str(concept.get("look_id") or "")
+            look = next((lk for lk in active_looks if lk.look_id == explicit_look), None)
+            if look is None and active_looks:
+                look = active_looks[(idx // 2) % len(active_looks)]
+            shots.append(
+                ShotSpec(
+                    position=pos,
+                    shot_id=sid,
+                    kind=ShotKind.ARTIST_ACTION,
+                    backend=SynthBackend.WAN_TI2V_5B,
+                    framing=FramingStyle.THREE_QUARTER,
+                    section=str(concept.get("section", "Verse")),
+                    look_id=look.look_id if look else "",
+                    title=str(concept.get("title", f"Artist Motion {pos}")),
+                    camera_motion=str(concept.get("camera_motion", "Low 28mm backward Steadicam tracking shot leading the artist")),
+                    environment_prompt=str(concept.get("env", "")),
+                    start_frame=int(win["sf0"]),  # type: ignore[arg-type]
+                    end_frame=int(win["ef0"]),  # type: ignore[arg-type]
+                    duration_frames=int(win["df"]),  # type: ignore[arg-type]
+                    start_sec=float(win["s0"]),  # type: ignore[arg-type]
+                    end_sec=float(win["s1"]),  # type: ignore[arg-type]
+                    duration_sec=float(win["dur"]),  # type: ignore[arg-type]
+                    lyric_text=str(win["lyric_text"]),
+                    active_vocal_ratio=float(win["active_vocal_ratio"]),  # type: ignore[arg-type]
+                    performer_slot=perf_slot,
+                    cast_mode=cast_mode,
                     words=list(win["words"]),  # type: ignore[arg-type]
                 )
             )
         elif is_vocal:
             perf_slot = "feature" if (slot == "feature" and co_artist is not None) else "lead"
+            active_prof = co_artist if (perf_slot == "feature" and co_artist is not None) else artist
             active_looks = co_looks if perf_slot == "feature" else looks
             framing = framings_cycle[idx % len(framings_cycle)]
-            backend = SynthBackend.WAN_S2V_14B
+            sec_str = str(concept.get("section", "Verse"))
+            mot_style = select_vocal_motion_style(genre or active_prof.genre, active_prof.vocal_delivery, pos, sec_str)
             explicit_look = str(concept.get("look_id") or "")
             look = next((lk for lk in active_looks if lk.look_id == explicit_look), None)
             if look is None and active_looks:
@@ -376,9 +448,9 @@ def build_beat_locked_timeline(
                     position=pos,
                     shot_id=sid,
                     kind=ShotKind.VOCAL_PERFORMANCE,
-                    backend=backend,
+                    backend=SynthBackend.WAN_S2V_14B,
                     framing=framing,
-                    section=str(concept.get("section", "Verse")),
+                    section=sec_str,
                     look_id=look.look_id if look else "",
                     title=str(concept.get("title", f"Bar {pos}")),
                     camera_motion=str(concept.get("camera_motion", "Low 35mm anamorphic dolly push-in")),
@@ -392,6 +464,9 @@ def build_beat_locked_timeline(
                     lyric_text=str(win["lyric_text"]),
                     active_vocal_ratio=float(win["active_vocal_ratio"]),  # type: ignore[arg-type]
                     performer_slot=perf_slot,
+                    motion_style=mot_style,
+                    cast_mode=cast_mode,
+                    driver_clip_path=vibe_driver_video_path or None,
                     words=list(win["words"]),  # type: ignore[arg-type]
                 )
             )
@@ -401,7 +476,7 @@ def build_beat_locked_timeline(
                     position=pos,
                     shot_id=sid,
                     kind=ShotKind.CINEMA_ACTION,
-                    backend=SynthBackend.WAN_I2V_14B,
+                    backend=SynthBackend.WAN_TI2V_5B,
                     framing=FramingStyle.WIDE_ACTION,
                     section=str(concept.get("section", "Cutaway")),
                     look_id="",
@@ -416,6 +491,7 @@ def build_beat_locked_timeline(
                     duration_sec=float(win["dur"]),  # type: ignore[arg-type]
                     lyric_text=str(win["lyric_text"]),
                     active_vocal_ratio=float(win["active_vocal_ratio"]),  # type: ignore[arg-type]
+                    cast_mode=cast_mode,
                     words=list(win["words"]),  # type: ignore[arg-type]
                 )
             )

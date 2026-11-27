@@ -36,19 +36,22 @@ from barlock.audio.align import load_or_transcribe_words
 from barlock.audio.beat_director import build_beat_locked_timeline, select_peak_social_reels
 from barlock.audio.director_chat import FILM_LOOK_LABELS, chat_with_creative_director
 from barlock.audio.stems import separate_song_stems
+from barlock.audio.storyboard import CAST_MODE_LABELS
 from barlock.identity.lora_trainer import prepare_disentangled_lora_dataset
 from barlock.identity.social_ingest import ingest_social_and_music_links
 from barlock.identity.vault import build_artist_vault
-from barlock.models import ArtistProfile, ProjectManifest, WardrobeLook
+from barlock.models import ArtistProfile, BeatEvent, ProjectManifest, WardrobeLook
 from barlock.qa.inspector import ClipQualityInspector
 from barlock.synthesis.choreography import CHOREOGRAPHY_PRESETS
 from barlock.synthesis.engines import SelfHealingRenderOrchestrator
+from barlock.synthesis.motion_library import PERFORMANCE_MOTION_STYLES
 
 CRM_BASE = os.environ.get("CRM_API_BASE", "https://leolife-intake-mqwug5nm3q-uc.a.run.app")
 CANONICAL_HOST = os.environ.get("CANONICAL_HOST", "").strip().lower()
 PROJECTS_ROOT = Path(os.environ.get("BARLOCK_PROJECTS_ROOT", Path(__file__).resolve().parent.parent.parent / "projects"))
 WEB_ROOT = Path(__file__).resolve().parent.parent / "web"
 GCS_BUCKET = os.environ.get("BARLOCK_GCS_BUCKET", "").strip()
+VERTEX_GPU_IMAGE = os.environ.get("BARLOCK_VERTEX_GPU_IMAGE", "").strip()
 ENTITLEMENTS_FILE = PROJECTS_ROOT / "_billing_entitlements.json"
 _ENTITLEMENTS_LOCK = threading.Lock()
 
@@ -92,7 +95,7 @@ PRICING_TIERS: Dict[str, Dict[str, object]] = {
 
 JOBS_STATE: Dict[str, Dict[str, object]] = {}
 
-app = FastAPI(title="BarLock Studio & Cloud API", version="0.4.0")
+app = FastAPI(title="BarLock Studio & Cloud API", version="0.5.0")
 if (WEB_ROOT / "assets").exists():
     app.mount("/web-assets", StaticFiles(directory=str(WEB_ROOT / "assets")), name="web-assets")
 
@@ -321,15 +324,20 @@ def _forward_crm_lead(lead: LeadPayload) -> Dict[str, object]:
 
 @app.get("/v1/health")
 def health() -> dict:
+    http_w = os.environ.get("BARLOCK_GPU_WORKER_URL", "").strip()
+    vtx_img = os.environ.get("BARLOCK_VERTEX_GPU_IMAGE", "").strip()
+    bkt = os.environ.get("BARLOCK_GCS_BUCKET", "").strip()
+    dispatch_mode = "http-worker" if http_w else ("vertex-serverless-multi-region" if (vtx_img and bkt) else "unconfigured")
     return {
         "ok": True,
         "product": "BarLock Open-Source Music Video Studio",
-        "version": "0.4.0",
+        "version": "0.5.0",
         "license": "Apache-2.0",
         "canonical_url": f"https://{CANONICAL_HOST}/" if CANONICAL_HOST else "http://127.0.0.1:8795/",
         "stripe_live_checkout_ready": True,
         "stripe_webhook_configured": bool(os.environ.get("STRIPE_WEBHOOK_SECRET", "").strip()),
-        "gpu_worker_configured": bool(os.environ.get("BARLOCK_GPU_WORKER_URL", "").strip()),
+        "gpu_worker_configured": bool(http_w or (vtx_img and bkt)),
+        "gpu_dispatch_mode": dispatch_mode,
         "director_llm_ready": bool(
             os.environ.get("GOOGLE_CLOUD_PROJECT", "").strip()
             or os.environ.get("GEMINI_API_KEY", "").strip()
@@ -337,6 +345,8 @@ def health() -> dict:
         ),
         "crm_connected": True,
         "duet_multitalk_ready": True,
+        "cast_modes": CAST_MODE_LABELS,
+        "motion_library_styles": list(PERFORMANCE_MOTION_STYLES.keys()),
         "choreography_presets": {k: v["label"] for k, v in CHOREOGRAPHY_PRESETS.items()},
         "film_looks": FILM_LOOK_LABELS,
         "tiers": list(PRICING_TIERS.keys()),
@@ -478,8 +488,123 @@ def list_projects() -> dict:
     return {"ok": True, "projects": items}
 
 
+def _persist_job_state(job_id: str, st: Dict[str, object]) -> None:
+    JOBS_STATE[job_id] = st
+    bkt = os.environ.get("BARLOCK_GCS_BUCKET", "").strip()
+    if bkt:
+        try:
+            from google.cloud import storage
+
+            storage.Client().bucket(bkt).blob(f"jobs/{job_id}.json").upload_from_string(
+                json.dumps(st, indent=2), content_type="application/json"
+            )
+        except Exception:
+            pass
+
+
+def _dispatch_vertex_serverless_gpu(
+    job_id: str,
+    project_id: str,
+    pdir: Path,
+    manifest: ProjectManifest,
+    is_hook_preview: bool,
+) -> Optional[str]:
+    """Upload planned project to GCS and launch a scale-to-zero Vertex AI A100 Custom Job across US/EU/APAC."""
+    bkt_name = os.environ.get("BARLOCK_GCS_BUCKET", "").strip()
+    vtx_image = os.environ.get("BARLOCK_VERTEX_GPU_IMAGE", "").strip()
+    gcp_proj = os.environ.get("GOOGLE_CLOUD_PROJECT", "gen-lang-client-0956925655").strip()
+    if not (bkt_name and vtx_image and gcp_proj):
+        return None
+
+    import google.auth
+    import google.auth.transport.requests
+    from google.cloud import storage
+
+    client = storage.Client(project=gcp_proj)
+    bucket = client.bucket(bkt_name)
+    prefix = f"projects/{project_id}"
+
+    for sub in ("vault", "vault_co", "lora_dataset", "inputs", "stems"):
+        sdir = pdir / sub
+        if sdir.exists():
+            for fp in sdir.rglob("*"):
+                if fp.is_file():
+                    rel = fp.relative_to(pdir).as_posix()
+                    bucket.blob(f"{prefix}/{rel}").upload_from_filename(str(fp))
+
+    bucket.blob(f"{prefix}/manifest_cloud.json").upload_from_string(
+        manifest.model_dump_json(indent=2), content_type="application/json"
+    )
+
+    creds, _ = google.auth.default(scopes=["https://www.googleapis.com/auth/cloud-platform"])
+    creds.refresh(google.auth.transport.requests.Request())
+    token = creds.token
+
+    lora_steps = "0" if is_hook_preview else "180"
+    job_body = {
+        "displayName": f"barlock-{project_id[:28]}-{job_id[:6]}",
+        "jobSpec": {
+            "scheduling": {"timeout": "5400s", "strategy": "SPOT"},
+            "workerPoolSpecs": [
+                {
+                    "machineSpec": {
+                        "machineType": "a2-highgpu-1g",
+                        "acceleratorType": "NVIDIA_TESLA_A100",
+                        "acceleratorCount": 1,
+                    },
+                    "replicaCount": "1",
+                    "diskSpec": {"bootDiskType": "pd-ssd", "bootDiskSizeGb": 200},
+                    "containerSpec": {
+                        "imageUri": vtx_image,
+                        "command": ["python", "-m", "deploy.vertex_batch_worker"],
+                        "args": [
+                            "--gcs-project-uri",
+                            f"gs://{bkt_name}/{prefix}",
+                            "--mode",
+                            "lora-and-test",
+                            "--lora-steps",
+                            lora_steps,
+                            "--job-id",
+                            job_id,
+                            "--assemble-when-done",
+                        ],
+                    },
+                }
+            ],
+        },
+    }
+
+    for region in ("us-central1", "europe-west4", "asia-southeast1"):
+        try:
+            url = f"https://{region}-aiplatform.googleapis.com/v1/projects/{gcp_proj}/locations/{region}/customJobs"
+            req = urllib.request.Request(
+                url,
+                data=json.dumps(job_body).encode("utf-8"),
+                headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                rj = json.loads(resp.read().decode("utf-8"))
+                return str(rj.get("name") or region)
+        except Exception:
+            continue
+    return None
+
+
 @app.get("/v1/jobs/{job_id}")
 def get_job_status(job_id: str) -> dict:
+    bkt = os.environ.get("BARLOCK_GCS_BUCKET", "").strip()
+    if bkt:
+        try:
+            from google.cloud import storage
+
+            blob = storage.Client().bucket(bkt).blob(f"jobs/{job_id}.json")
+            if blob.exists():
+                gcs_st = json.loads(blob.download_as_text(encoding="utf-8"))
+                JOBS_STATE[job_id] = gcs_st
+                return {"ok": True, "job": gcs_st}
+        except Exception:
+            pass
     st = JOBS_STATE.get(job_id)
     if not st:
         raise HTTPException(status_code=404, detail="Job not found")
@@ -539,6 +664,9 @@ def _run_studio_upload_pipeline(
     run_mode: str,
     choreography_mode: str = "none",
     choreography_video_path: str = "",
+    vibe_driver_video_path: str = "",
+    cast_mode: str = "auto",
+    beat_reactive_fx: bool = True,
     co_artist_name: str = "",
     co_artist_wardrobe: str = "",
     co_photo_paths: Optional[List[str]] = None,
@@ -550,6 +678,7 @@ def _run_studio_upload_pipeline(
 
         st["stage"] = "Separating dry lead vocal, drums, and bass stems"
         st["progress"] = 12
+        _persist_job_state(job_id, st)
         stems = separate_song_stems(str(audio_path), str(pdir / "stems"), allow_dsp_fallback=True)
 
         st["stage"] = "Mapping 20ms mouth-sound timing across lyrics"
@@ -628,6 +757,8 @@ def _run_studio_upload_pipeline(
 
         st["stage"] = f"Planning zero-drift beat cuts and {genre or 'custom'} storyboard"
         st["progress"] = 62
+        _persist_job_state(job_id, st)
+        accents_out: List[BeatEvent] = []
         bpm, total_frames, total_dur, shots = build_beat_locked_timeline(
             master_audio_path=str(audio_path),
             dry_vocal_path=stems["lead_dry"],
@@ -638,9 +769,12 @@ def _run_studio_upload_pipeline(
             genre=genre,
             culture_and_era=culture_and_era,
             film_look=film_look,
+            cast_mode=cast_mode,
             co_artist=co_artist,
             choreography_mode=choreography_mode,
             choreography_video_path=choreography_video_path,
+            vibe_driver_video_path=vibe_driver_video_path,
+            out_accents=accents_out,
             drums_path=stems.get("drums") or None,
             bass_path=stems.get("bass") or None,
             fps=25,
@@ -654,8 +788,11 @@ def _run_studio_upload_pipeline(
             culture_and_era=culture_and_era,
             film_look=film_look,
             creative_brief=creative_brief,
+            cast_mode=cast_mode,
             choreography_mode=choreography_mode,
             choreography_video_path=choreography_video_path,
+            vibe_driver_video_path=vibe_driver_video_path,
+            beat_reactive_fx=beat_reactive_fx,
             burn_kinetic_lyrics=burn_kinetic_lyrics,
             is_hook_preview=(run_mode == "hook_preview"),
             fps=25,
@@ -665,6 +802,7 @@ def _run_studio_upload_pipeline(
             stems=stems,
             artist=artist,
             co_artist=co_artist,
+            beat_events=accents_out,
             shots=shots,
             reels=reels,
         )
@@ -677,13 +815,29 @@ def _run_studio_upload_pipeline(
         worker_url = os.environ.get("BARLOCK_GPU_WORKER_URL", "").strip().rstrip("/")
         worker_key = os.environ.get("BARLOCK_WORKER_KEY", "").strip()
         if not worker_url:
-            st["status"] = "planned_awaiting_gpu"
-            st["progress"] = 72
-            mode_lbl = "15s Chorus Hook Preview" if manifest.is_hook_preview else "Full 1080p Master"
-            st["stage"] = (
-                f"Locked Artist Face Vault ({lora_meta['prepared_count']} photos) and planned "
-                f"{len(manifest.shots)} beat-snapped cuts ({bpm} BPM, {mode_lbl}). Queued for cloud GPU synthesis."
+            vtx_job = _dispatch_vertex_serverless_gpu(
+                job_id=job_id,
+                project_id=project_id,
+                pdir=pdir,
+                manifest=manifest,
+                is_hook_preview=manifest.is_hook_preview,
             )
+            mode_lbl = "15s Chorus Hook Preview" if manifest.is_hook_preview else "Full 1080p Master"
+            if vtx_job:
+                st["status"] = "rendering_cloud_gpu"
+                st["progress"] = 74
+                st["vertex_job"] = vtx_job
+                st["stage"] = (
+                    f"Dispatched {len(manifest.shots)} beat-snapped cuts ({bpm} BPM, {mode_lbl}) to dedicated A100 Cloud GPU."
+                )
+            else:
+                st["status"] = "planned_awaiting_gpu"
+                st["progress"] = 72
+                st["stage"] = (
+                    f"Locked Artist Face Vault ({lora_meta['prepared_count']} photos) and planned "
+                    f"{len(manifest.shots)} beat-snapped cuts ({bpm} BPM, {mode_lbl}). Queued for cloud GPU synthesis."
+                )
+            _persist_job_state(job_id, st)
             return
 
         headers = {"Content-Type": "application/json"}
@@ -747,6 +901,7 @@ def _run_studio_upload_pipeline(
             remote_api_key=worker_key or None,
             co_artist=manifest.co_artist,
             choreography_video_path=manifest.choreography_video_path,
+            vibe_driver_video_path=manifest.vibe_driver_video_path,
             song_bpm=bpm,
         )
         clips_dir = pdir / "clips"
@@ -754,12 +909,14 @@ def _run_studio_upload_pipeline(
         for idx, shot in enumerate(manifest.shots, 1):
             st["stage"] = f"Rendering & 3-Gate scoring clip #{idx}/{len(manifest.shots)} ({shot.shot_id})"
             st["progress"] = 84 + int(13 * idx / max(1, len(manifest.shots)))
+            _persist_job_state(job_id, st)
             _, qa = orch.render_and_verify_shot(shot, str(clips_dir / f"{shot.shot_id}.mp4"))
             manifest.qa_report[shot.shot_id] = qa
             mpath.write_text(manifest.model_dump_json(indent=2), encoding="utf-8")
 
         st["stage"] = "Color grading film look, building 9:16 reels, Spotify Canvas, XML & dashboard"
         st["progress"] = 98
+        _persist_job_state(job_id, st)
         outputs = assemble_project_deliverables(manifest, str(pdir / "out"))
         st["status"] = "completed"
         st["progress"] = 100
@@ -769,9 +926,11 @@ def _run_studio_upload_pipeline(
             else "Complete! Master video, 4 vertical reels, Spotify Canvas, XML, and review board ready."
         )
         st["outputs"] = outputs
+        _persist_job_state(job_id, st)
     except Exception as exc:
         st["status"] = "failed"
         st["stage"] = f"Production error: {str(exc)[:240]}"
+        _persist_job_state(job_id, st)
 
 
 @app.post("/v1/projects/upload")
@@ -780,11 +939,14 @@ async def upload_new_project(
     artist_photos: Optional[List[UploadFile]] = File(None),
     co_artist_photos: Optional[List[UploadFile]] = File(None),
     choreography_video: Optional[UploadFile] = File(None),
+    vibe_video: Optional[UploadFile] = File(None),
     social_links: str = Form(""),
     stage_name: str = Form(""),
     co_artist_name: str = Form(""),
     co_artist_wardrobe: str = Form(""),
     choreography_mode: str = Form("none"),
+    cast_mode: str = Form("auto"),
+    beat_reactive_fx: bool = Form(True),
     song_title: str = Form(""),
     produced_by: str = Form(""),
     customer_email: str = Form(""),
@@ -894,6 +1056,15 @@ async def upload_new_project(
             vp.write_bytes(raw_v)
             saved_choreo_video = str(vp)
 
+    saved_vibe_video = ""
+    if vibe_video and vibe_video.filename:
+        raw_vb = await vibe_video.read()
+        if raw_vb:
+            vb_ext = Path(vibe_video.filename).suffix.lower() or ".webm"
+            vbp = in_dir / f"vibe_driver{vb_ext}"
+            vbp.write_bytes(raw_vb)
+            saved_vibe_video = str(vbp)
+
     if customer_email and "@" in customer_email:
         try:
             _forward_crm_lead(
@@ -923,6 +1094,7 @@ async def upload_new_project(
         "progress": 4,
         "stage": f"Ingested track & {len(saved_photos)} artist photo(s) for {eff_stage}",
     }
+    _persist_job_state(job_id, JOBS_STATE[job_id])
 
     th = threading.Thread(
         target=_run_studio_upload_pipeline,
@@ -951,6 +1123,9 @@ async def upload_new_project(
             run_mode,
             choreography_mode.strip() or "none",
             saved_choreo_video,
+            saved_vibe_video,
+            cast_mode.strip() or "auto",
+            beat_reactive_fx,
             co_artist_name.strip(),
             co_artist_wardrobe.strip(),
             saved_co_photos,
@@ -1110,11 +1285,27 @@ def index_page() -> HTMLResponse:
     return HTMLResponse("<h1>BarLock Studio API Online</h1>")
 
 
+@app.get("/projects/{project_id}/{subpath:path}")
 @app.get("/media/{project_id}/{subpath:path}")
 def stream_project_media(project_id: str, subpath: str, request: Request):
     base = (PROJECTS_ROOT / project_id).resolve()
     fp = (base / subpath).resolve()
-    if not str(fp).startswith(str(base)) or not fp.is_file():
+    if not str(fp).startswith(str(base)):
+        raise HTTPException(status_code=404, detail="Media file not found")
+
+    if not fp.is_file():
+        bkt = os.environ.get("BARLOCK_GCS_BUCKET", "").strip()
+        if bkt:
+            try:
+                from google.cloud import storage
+
+                blob = storage.Client().bucket(bkt).blob(f"projects/{project_id}/{subpath}")
+                if blob.exists():
+                    fp.parent.mkdir(parents=True, exist_ok=True)
+                    blob.download_to_filename(str(fp))
+            except Exception:
+                pass
+    if not fp.is_file():
         raise HTTPException(status_code=404, detail="Media file not found")
 
     rng = request.headers.get("range")

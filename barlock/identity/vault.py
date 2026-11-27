@@ -171,6 +171,34 @@ class BiometricFaceEngine:
         norm = float(np.linalg.norm(emb)) + 1e-12
         return (emb / norm).astype(np.float32)
 
+    def analyze_target_face(
+        self,
+        bgr: np.ndarray,
+        target_centroid: Optional[np.ndarray] = None,
+        score_thr: float = 0.36,
+    ) -> Optional[Dict]:
+        """Find and analyze the face matching `target_centroid` even inside crowded club, stage, or cast scenes.
+
+        When `target_centroid` is `None` (such as single-person vault photo ingestion), falls back to central/largest face.
+        """
+        if target_centroid is None:
+            return self.analyze_frame(bgr)
+        faces = self.analyze_all_faces(bgr, score_thr=score_thr)
+        if not faces:
+            return None
+        h, w = bgr.shape[:2]
+        frame_area = float(max(1, h * w))
+        cent = (target_centroid / (np.linalg.norm(target_centroid) + 1e-12)).astype(np.float32)
+
+        def _match_rank(f: Dict) -> float:
+            sim = float(np.dot(f["embedding"], cent))
+            bx = f["bbox"]
+            area_frac = float(bx[2] * bx[3]) / frame_area
+            # Prioritize identity cosine match while slightly breaking ties in favor of foreground subject scale
+            return sim + 0.06 * min(1.0, area_frac * 25.0)
+
+        return max(faces, key=_match_rank)
+
     def analyze_frame(self, bgr: np.ndarray) -> Optional[Dict]:
         det = self.detect_primary_face(bgr)
         if det is None:

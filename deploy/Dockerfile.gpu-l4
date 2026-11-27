@@ -1,4 +1,4 @@
-# Cloud Run L4 (24GB) / Vertex AI A100 (40GB) / Local Docker GPU Worker for BarLock (Apache-2.0)
+# Cloud Run L4 (24GB) / Vertex AI A100 (40GB) / Local Docker GPU Worker for BarLock v0.5.0 (Apache-2.0)
 FROM pytorch/pytorch:2.5.1-cuda12.4-cudnn9-runtime
 
 ENV DEBIAN_FRONTEND=noninteractive \
@@ -6,6 +6,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
     OMP_NUM_THREADS=1 \
     HF_HUB_ENABLE_HF_TRANSFER=1 \
     PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
+    BARLOCK_CACHE_DIR=/opt/barlock_cache \
     BARLOCK_WEIGHTS_ROOT=/weights \
     BARLOCK_WAN_REPO=/opt/Wan2.2 \
     PORT=8080
@@ -15,7 +16,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /opt
-RUN git clone --depth 1 https://github.com/Wan-Video/Wan2.2.git /opt/Wan2.2
+RUN git clone --depth 1 https://github.com/Wan-Video/Wan2.2.git /opt/Wan2.2 && \
+    git clone --depth 1 https://github.com/MeiGen-AI/MultiTalk.git /opt/MultiTalk
 
 WORKDIR /app
 COPY pyproject.toml README.md LICENSE ./
@@ -44,7 +46,8 @@ RUN pip install --no-cache-dir --upgrade pip && \
       "tqdm" \
       "huggingface_hub[hf_transfer]>=0.26.0" \
       "google-cloud-storage>=2.18.0" && \
-    pip install --no-cache-dir -e .
+    pip install --no-cache-dir -e . && \
+    python -c "from barlock.identity.vault import ensure_yunet_onnx, ensure_auraface_onnx; from barlock.synthesis.motion_library import ensure_dwpose_onnx; ensure_yunet_onnx(); ensure_auraface_onnx(allow_download=True); ensure_dwpose_onnx(allow_download=True)"
 
 EXPOSE 8080
 CMD ["python", "-m", "uvicorn", "deploy.gpu_worker_server:app", "--host", "0.0.0.0", "--port", "8080"]

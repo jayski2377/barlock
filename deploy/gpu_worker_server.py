@@ -23,7 +23,7 @@ from barlock.qa.inspector import ClipQualityInspector
 from barlock.synthesis.engines import LocalGPUSynthWorker
 from barlock.synthesis.keyframes import OpenSourceKeyframeGenerator
 
-app = FastAPI(title="BarLock Resident GPU Worker", version="0.4.0")
+app = FastAPI(title="BarLock Resident GPU Worker", version="0.5.0")
 WORKER_API_KEY = os.environ.get("BARLOCK_WORKER_KEY", "").strip()
 WEIGHTS_ROOT = os.environ.get("BARLOCK_WEIGHTS_ROOT", "/weights")
 WAN_REPO = os.environ.get("BARLOCK_WAN_REPO", "/opt/Wan2.2")
@@ -95,6 +95,8 @@ def health() -> dict:
         "vram_gb": round(torch.cuda.get_device_properties(0).total_memory / 1e9, 2) if torch.cuda.is_available() else 0.0,
         "weights_root": WEIGHTS_ROOT,
         "wan_s2v_ready": (Path(WEIGHTS_ROOT) / "Wan2.2-S2V-14B").exists(),
+        "wan_ti2v_ready": (Path(WEIGHTS_ROOT) / "Wan2.2-TI2V-5B").exists() or (Path(WEIGHTS_ROOT) / "Wan2.2-I2V-A14B").exists(),
+        "multitalk_ready": (Path(WEIGHTS_ROOT) / "MeiGen-MultiTalk").exists(),
     }
 
 
