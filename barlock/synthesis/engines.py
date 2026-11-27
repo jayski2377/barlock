@@ -368,7 +368,7 @@ class LocalGPUSynthWorker:
         if vram_gb < 75.0 and hasattr(eng, "noise_model") and hasattr(eng.noise_model, "blocks"):
             dev = eng.device
             total_blks = len(eng.noise_model.blocks)
-            keep_gpu = 20 if vram_gb >= 36.0 else 8
+            keep_gpu = 8 if vram_gb >= 36.0 else 6
             for p in eng.noise_model.parameters(recurse=False):
                 p.data = p.data.to(dev)
             for buf in eng.noise_model.buffers(recurse=False):
@@ -434,7 +434,26 @@ class LocalGPUSynthWorker:
                 return [t.clone() for t in res_cpu]
 
             eng.text_encoder = _fast_gpu_t5
-            print(f"[WanS2V] Fast GPU T5 + Block-swap active: {keep_gpu}/{total_blks} blocks on GPU, {total_blks - keep_gpu} streamed", flush=True)
+
+            # Park resident DiT blocks on CPU during 1280x720 80-frame 3D VAE decode so 40GB A100 has 35GB+ free headroom
+            if hasattr(eng, "vae") and hasattr(eng.vae, "decode"):
+                _orig_vae_decode = eng.vae.decode
+
+                def _safe_vae_decode(*v_args, **v_kwargs):
+                    parked = list(eng.noise_model.blocks[:keep_gpu])
+                    for b in parked:
+                        b.to("cpu")
+                    torch.cuda.empty_cache()
+                    try:
+                        return _orig_vae_decode(*v_args, **v_kwargs)
+                    finally:
+                        for b in parked:
+                            b.to(dev)
+                        torch.cuda.empty_cache()
+
+                eng.vae.decode = _safe_vae_decode
+
+            print(f"[WanS2V] Fast GPU T5 + Safe VAE + Block-swap active: {keep_gpu}/{total_blks} blocks on GPU, {total_blks - keep_gpu} streamed", flush=True)
 
         torch.cuda.empty_cache()
         self._s2v_engine = eng
