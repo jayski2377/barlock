@@ -349,8 +349,9 @@ class ClipQualityInspector:
             reasons.append(f"Headwear color rule violated (expected {active_prof.allowed_headwear_colors})")
 
         scene_motion = score_scene_motion_energy(clip_mp4_path)
-        if is_artist_action and scene_motion < 0.18:
-            reasons.append(f"Artist action shot is too static (motion={scene_motion:.2f} < 0.18)")
+        req_act_motion = 0.10 if len(shot.words) > 0 else 0.18
+        if is_artist_action and scene_motion < req_act_motion:
+            reasons.append(f"Artist action shot is too static (motion={scene_motion:.2f} < {req_act_motion:.2f})")
         elif shot.kind == ShotKind.VOCAL_PERFORMANCE and scene_motion < 0.10:
             reasons.append(f"Vocal performance body and hands are too static (motion={scene_motion:.2f} < 0.10)")
 

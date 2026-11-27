@@ -367,7 +367,7 @@ def main() -> None:
         wan_repo=args.wan_repo,
         use_lightx2v_4step=False,
         enable_neural_upscale=False,
-        sampling_steps_s2v=20,
+        sampling_steps_s2v=16,
         film_look=manifest.film_look,
     )
     orch = SelfHealingRenderOrchestrator(
