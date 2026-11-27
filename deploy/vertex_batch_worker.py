@@ -90,19 +90,25 @@ def update_gcs_job_status(bucket: storage.Bucket, job_id: str, **updates: object
 def try_acquire_gcs_lock(bucket: storage.Bucket, lock_key: str, worker_id: str, ttl_sec: float = 1320.0) -> Optional[storage.Blob]:
     blob = bucket.blob(lock_key)
     payload = json.dumps({"worker": worker_id, "ts": time.time()})
-    try:
-        blob.upload_from_string(payload, content_type="application/json", if_generation_match=0)
-        return blob
-    except Exception:
+    for attempt in range(2):
         try:
-            blob.reload()
-            if blob.updated and (time.time() - blob.updated.timestamp()) > ttl_sec:
-                blob.delete()
-                blob.upload_from_string(payload, content_type="application/json", if_generation_match=0)
-                return blob
+            blob.upload_from_string(payload, content_type="application/json", if_generation_match=0)
+            return blob
         except Exception:
-            pass
-        return None
+            try:
+                if not blob.exists():
+                    time.sleep(0.6)
+                    continue
+                blob.reload()
+                if blob.updated and (time.time() - blob.updated.timestamp()) > ttl_sec:
+                    blob.delete()
+                    blob.upload_from_string(payload, content_type="application/json", if_generation_match=0)
+                    return blob
+                return None
+            except Exception:
+                if attempt == 0:
+                    time.sleep(0.6)
+    return None
 
 
 def release_gcs_lock(blob: Optional[storage.Blob]) -> None:
@@ -295,9 +301,11 @@ def main() -> None:
             kf_blob_key = f"{prefix}/keyframes/{s.shot_id}.jpg"
             if not only_set and bucket.blob(kf_blob_key).exists():
                 continue
-            kf_lock = try_acquire_gcs_lock(bucket, f"{prefix}/locks/kf_{s.shot_id}.lock", worker_tag, ttl_sec=300.0)
-            if kf_lock is None:
-                continue
+            kf_lock = None
+            if not only_set:
+                kf_lock = try_acquire_gcs_lock(bucket, f"{prefix}/locks/kf_{s.shot_id}.lock", worker_tag, ttl_sec=300.0)
+                if kf_lock is None:
+                    continue
             try:
                 if kf_gen is None:
                     kf_gen = OpenSourceKeyframeGenerator(

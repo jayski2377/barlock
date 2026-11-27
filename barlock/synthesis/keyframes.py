@@ -69,14 +69,31 @@ def _refine_head_identity_in_scene(
     scene_bgr: np.ndarray,
     anchor_bgr: np.ndarray,
     engine: BiometricFaceEngine,
+    target_centroid: Optional[np.ndarray] = None,
 ) -> Optional[Tuple[np.ndarray, np.ndarray]]:
-    """Pose-align ONLY the artist's head/headwear/shades/jawline onto a generated full-scene action body.
+    """Pose-align ONLY the inner facial features (shades, nose, mustache, lips, jawline) onto a full-scene body.
 
-    Preserves 100% of the generated scene's torso, arms, hands, mic, legs, shoes, vehicles, and background cast!
+    Intersects with person foreground alpha so background studio pixels or duplicate cap brims NEVER leak,
+    transfers scene LAB color/illumination, and returns a tight core shield so FLUX welds the perimeter seamlessly.
     """
     a_det = engine.detect_primary_face(anchor_bgr, score_thr=0.38)
-    s_det = engine.detect_primary_face(scene_bgr, score_thr=0.34)
-    if a_det is None or s_det is None:
+    if a_det is None:
+        return None
+
+    s_det = None
+    if target_centroid is not None:
+        faces = engine.detect_all_faces(scene_bgr, score_thr=0.34)
+        if faces:
+            best_sim = -2.0
+            for fb, fk, fs in faces:
+                emb = engine.embed_aligned(scene_bgr, fk)
+                sim = float(np.dot(emb, target_centroid))
+                if sim > best_sim:
+                    best_sim = sim
+                    s_det = (fb, fk, fs)
+    if s_det is None:
+        s_det = engine.detect_primary_face(scene_bgr, score_thr=0.34)
+    if s_det is None:
         return None
 
     a_bbox, a_kps, _ = a_det
@@ -84,7 +101,6 @@ def _refine_head_identity_in_scene(
     sh, sw = scene_bgr.shape[:2]
     ah, aw = anchor_bgr.shape[:2]
 
-    # Guard against wild scale or extreme profile mismatch
     scale_ratio = float(s_bbox[2]) / max(8.0, float(a_bbox[2]))
     if scale_ratio < 0.08 or scale_ratio > 2.8:
         return None
@@ -93,42 +109,45 @@ def _refine_head_identity_in_scene(
     if M is None:
         return None
 
-    # Build soft elliptical head + headwear crown mask strictly around the anchor head (zero torso/arm pixels)
+    # Tight inner-face oval (shades + nose + mustache + chinstrap jaw; excludes outer cap brim & studio backdrop)
     yy, xx = np.mgrid[0:ah, 0:aw].astype(np.float32)
     cx = float(a_bbox[0] + 0.50 * a_bbox[2])
-    cy = float(a_bbox[1] + 0.36 * a_bbox[3])
-    rx = max(12.0, float(a_bbox[2] * 0.64))
-    ry = max(14.0, float(a_bbox[3] * 0.78))
+    cy = float(a_bbox[1] + 0.53 * a_bbox[3])
+    rx = max(10.0, float(a_bbox[2] * 0.46))
+    ry = max(12.0, float(a_bbox[3] * 0.50))
     ell = 1.0 - (((xx - cx) / rx) ** 2 + ((yy - cy) / ry) ** 2)
-    head_mask = np.clip(ell * 2.4, 0.0, 1.0).astype(np.float32)
-    k_blur = max(7, (int(min(ah, aw) // 24) | 1))
-    head_mask = cv2.GaussianBlur(head_mask, (k_blur, k_blur), k_blur * 0.32)
+    head_mask = np.clip(ell * 1.85, 0.0, 1.0).astype(np.float32)
+    try:
+        fg_alpha = _segment_person_alpha(anchor_bgr)
+        head_mask = head_mask * np.clip(fg_alpha * 1.15, 0.0, 1.0)
+    except Exception:
+        pass
+    k_blur = max(9, (int(min(ah, aw) // 16) | 1))
+    head_mask = cv2.GaussianBlur(head_mask, (k_blur, k_blur), k_blur * 0.38)
 
     warped_head = cv2.warpAffine(anchor_bgr, M, (sw, sh), flags=cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_REFLECT_101)
     warped_mask = cv2.warpAffine(head_mask, M, (sw, sh), flags=cv2.INTER_LINEAR, borderValue=0.0)
     if float(np.max(warped_mask)) < 0.25:
         return None
 
-    # Match local scene illumination & color cast in LAB space over the target head region
-    sx0 = max(0, int(s_bbox[0] - 0.15 * s_bbox[2]))
-    sy0 = max(0, int(s_bbox[1] - 0.15 * s_bbox[3]))
-    sx1 = min(sw, int(s_bbox[0] + 1.15 * s_bbox[2]))
-    sy1 = min(sh, int(s_bbox[1] + 1.15 * s_bbox[3]))
-    if sx1 - sx0 > 12 and sy1 - sy0 > 12:
+    # Reinhard LAB illumination & color-cast harmonization over the active face zone (eliminates purple/cool studio rim leaks)
+    active = warped_mask > 0.32
+    if int(np.sum(active)) > 64:
         w_lab = cv2.cvtColor(warped_head, cv2.COLOR_BGR2LAB).astype(np.float32)
         s_lab = cv2.cvtColor(scene_bgr, cv2.COLOR_BGR2LAB).astype(np.float32)
-        roi_s = s_lab[sy0:sy1, sx0:sx1]
-        roi_w = w_lab[sy0:sy1, sx0:sx1]
-        l_shift = (float(np.mean(roi_s[:, :, 0])) - float(np.mean(roi_w[:, :, 0]))) * 0.28
-        w_lab[:, :, 0] = np.clip(w_lab[:, :, 0] + l_shift, 0, 255)
-        for ch in (1, 2):
-            c_shift = (float(np.mean(roi_s[:, :, ch])) - float(np.mean(roi_w[:, :, ch]))) * 0.22
-            w_lab[:, :, ch] = np.clip(w_lab[:, :, ch] + c_shift, 0, 255)
+        for ch, strength in ((0, 0.65), (1, 0.82), (2, 0.82)):
+            s_vals = s_lab[:, :, ch][active]
+            w_vals = w_lab[:, :, ch][active]
+            s_mean, s_std = float(np.mean(s_vals)), max(4.0, float(np.std(s_vals)))
+            w_mean, w_std = float(np.mean(w_vals)), max(4.0, float(np.std(w_vals)))
+            matched = (w_lab[:, :, ch] - w_mean) * np.clip(s_std / w_std, 0.65, 1.35) + s_mean
+            w_lab[:, :, ch] = np.clip((1.0 - strength) * w_lab[:, :, ch] + strength * matched, 0, 255)
         warped_head = cv2.cvtColor(w_lab.astype(np.uint8), cv2.COLOR_LAB2BGR)
 
-    m3 = warped_mask[:, :, None]
+    m3 = (warped_mask * 0.88)[:, :, None]
     blended = np.clip(m3 * warped_head.astype(np.float32) + (1.0 - m3) * scene_bgr.astype(np.float32), 0, 255).astype(np.uint8)
-    shield = np.clip(warped_mask * 1.15, 0.0, 1.0)
+    # Tight core-only shield so FLUX img2img freely welds the outer cheek, ear, and cap brim transition
+    shield = np.clip((warped_mask - 0.28) * 1.05, 0.0, 0.72)
     return blended, shield
 
 
@@ -311,8 +330,9 @@ class OpenSourceKeyframeGenerator:
         lead_anchor_bgr = cv2.imread(self._pick_look_anchor(shot, prof=self.artist) or "") if is_duet else None
         co_anchor_bgr = cv2.imread(self._pick_look_anchor(shot, prof=self.co_artist) or "") if is_duet and self.co_artist else None
 
-        req_face_gate = 0.58 if (is_dance or is_artist_act) else 0.70
+        req_face_gate = 0.58 if (is_dance or is_artist_act) else (0.63 if has_lora else 0.68)
         req_beard_gate = 0.65 if is_artist_act else 0.70
+        lora_kw = {"scale": 1.15} if has_lora else None
 
         best_bgr: Optional[np.ndarray] = None
         best_meta: Optional[Dict[str, object]] = None
@@ -359,13 +379,14 @@ class OpenSourceKeyframeGenerator:
                     num_inference_steps=4,
                     guidance_scale=0.0,
                     max_sequence_length=256,
+                    joint_attention_kwargs=lora_kw,
                     generator=gen,
                 ).images[0]
                 cand_bgr = cv2.cvtColor(np.asarray(t2i_pil), cv2.COLOR_RGB2BGR)
                 mode = "flux_lora_full_scene"
 
                 # Check native full-scene biometric match first; if untrained LoRA or wide shot needs head-lock refinement,
-                # pose-align ONLY the head oval while preserving 100% of the generated full-scene body, hands, legs, and cast!
+                # pose-align ONLY the inner face oval while preserving 100% of the generated cap, body, hands, legs, and cast!
                 raw_gate = self.inspector.inspect_keyframe_bgr(
                     cand_bgr,
                     min_face_sim=req_face_gate,
@@ -374,17 +395,19 @@ class OpenSourceKeyframeGenerator:
                 )
                 need_head_lock = (not raw_gate["passed"]) and (anchor_bgr is not None) and (not has_lora or attempt >= 2)
                 if need_head_lock and anchor_bgr is not None:
-                    refined = _refine_head_identity_in_scene(cand_bgr, anchor_bgr, self.inspector.engine)
+                    t_cent = self.inspector.co_centroid if (is_feature and self.inspector.co_centroid is not None) else self.inspector.centroid
+                    refined = _refine_head_identity_in_scene(cand_bgr, anchor_bgr, self.inspector.engine, target_centroid=t_cent)
                     if refined is not None:
                         ref_bgr, shield = refined
                         ref_pil = Image.fromarray(cv2.cvtColor(ref_bgr, cv2.COLOR_BGR2RGB))
                         weld_pil = self._i2i_pipe(
                             prompt=subj_prompt,
                             image=ref_pil,
-                            strength=0.18,
+                            strength=0.22,
                             num_inference_steps=4,
                             guidance_scale=0.0,
                             max_sequence_length=256,
+                            joint_attention_kwargs=lora_kw,
                             generator=torch.Generator("cpu").manual_seed(seed + 19),
                         ).images[0]
                         weld_bgr = cv2.cvtColor(np.asarray(weld_pil), cv2.COLOR_RGB2BGR)
