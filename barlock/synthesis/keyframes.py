@@ -355,12 +355,69 @@ class OpenSourceKeyframeGenerator:
             f"{finish_tail}"
         )
 
+    def _try_vertex_gemini_ref_keyframe(
+        self,
+        shot: ShotSpec,
+        active_prof: ArtistProfile,
+        subj_prompt: str,
+        req_face_gate: float,
+        req_beard_gate: float,
+        is_feature: bool,
+    ) -> Optional[Tuple[np.ndarray, Dict[str, object]]]:
+        """When running on GCP with anchor photos, try multi-image reference conditioning via Vertex `gemini-2.5-flash-image`."""
+        gcp_proj = os.environ.get("GOOGLE_CLOUD_PROJECT", "").strip()
+        if not gcp_proj or shot.kind == ShotKind.DUET_PERFORMANCE:
+            return None
+        look = next((lk for lk in active_prof.wardrobe_looks if lk.look_id == shot.look_id), None)
+        ref_paths = [Path(p) for p in (look.anchor_paths if look else []) if Path(p).exists()]
+        if not ref_paths:
+            for lk in active_prof.wardrobe_looks:
+                for p in lk.anchor_paths:
+                    if Path(p).exists():
+                        ref_paths.append(Path(p))
+                if ref_paths:
+                    break
+        if not ref_paths:
+            return None
+        try:
+            from google import genai
+            from google.genai import types
+
+            client = genai.Client(vertexai=True, project=gcp_proj, location="global")
+            parts = [types.Part.from_bytes(data=rp.read_bytes(), mime_type="image/jpeg") for rp in ref_paths[:2]]
+            parts.append(
+                f"Keep the exact same person from the reference photo(s). {subj_prompt} "
+                "Both elbows and hands are naturally bent inside the center half of the 16:9 frame. Closed relaxed lips, zero text."
+            )
+            for attempt in range(2):
+                cfg = types.GenerateContentConfig(
+                    response_modalities=["IMAGE"],
+                    image_config=types.ImageConfig(aspect_ratio="16:9"),
+                    temperature=0.45 + 0.1 * attempt,
+                )
+                resp = client.models.generate_content(model="gemini-2.5-flash-image", contents=parts, config=cfg)
+                for cand in resp.candidates or []:
+                    for pt in (cand.content.parts if cand.content else []):
+                        if pt.inline_data and pt.inline_data.data:
+                            bgr = cv2.imdecode(np.frombuffer(pt.inline_data.data, dtype=np.uint8), cv2.IMREAD_COLOR)
+                            if bgr is None:
+                                continue
+                            gate = self.inspector.inspect_keyframe_bgr(
+                                bgr,
+                                min_face_sim=req_face_gate,
+                                min_beard_score=req_beard_gate,
+                                target_artist="feature" if is_feature else "lead",
+                            )
+                            if gate["passed"] and _score_in_frame_arms(bgr) >= 0.14:
+                                return bgr, {**gate, "mode": "vertex_gemini_2_5_flash_image", "seed": attempt, "attempt": attempt + 1}
+        except Exception:
+            return None
+        return None
+
     def generate_verified_keyframe(self, shot: ShotSpec, out_jpg_path: str, base_seed: int = 4100) -> Dict[str, object]:
         import torch
         from PIL import Image
 
-        self._ensure_pipes()
-        assert self._t2i_pipe is not None and self._i2i_pipe is not None
         out_p = Path(out_jpg_path)
         out_p.parent.mkdir(parents=True, exist_ok=True)
 
@@ -376,6 +433,8 @@ class OpenSourceKeyframeGenerator:
             time_tone = "live-action natural daylight cinema photography" if is_daylight else "live-action cinema photography"
 
         if shot.kind == ShotKind.CINEMA_ACTION:
+            self._ensure_pipes()
+            assert self._t2i_pipe is not None
             safe_env = enforce_forward_vehicle_physics(shot.environment_prompt)
             gta_tail = (
                 "Stylized Rockstar GTA 6 Leonida next-gen RAGE engine cinema visual, crisp custom vehicle bodywork, rich neon and sunset reflections, zero text or watermarks."
@@ -407,14 +466,34 @@ class OpenSourceKeyframeGenerator:
         has_lora = bool(active_prof.flux_lora_safetensors and Path(active_prof.flux_lora_safetensors).exists())
 
         subj_prompt = self._build_full_scene_prompt(shot, active_prof, time_tone)
+        req_face_gate = 0.64 if (is_dance or is_artist_act) else 0.68
+        req_beard_gate = 0.66 if is_artist_act else 0.70
+
+        vtx_hit = self._try_vertex_gemini_ref_keyframe(
+            shot=shot,
+            active_prof=active_prof,
+            subj_prompt=subj_prompt,
+            req_face_gate=req_face_gate,
+            req_beard_gate=req_beard_gate,
+            is_feature=is_feature,
+        )
+        if vtx_hit is not None:
+            hit_bgr, hit_meta = vtx_hit
+            bgr_1080 = cv2.resize(hit_bgr, (1920, 1080), interpolation=cv2.INTER_LANCZOS4)
+            cv2.imwrite(str(out_p), bgr_1080, [int(cv2.IMWRITE_JPEG_QUALITY), 95])
+            shot.keyframe_path = str(out_p)
+            hit_meta["path"] = str(out_p)
+            hit_meta["shot_id"] = shot.shot_id
+            return hit_meta
+
+        self._ensure_pipes()
+        assert self._t2i_pipe is not None and self._i2i_pipe is not None
 
         anchor_path = self._pick_look_anchor(shot, prof=active_prof)
         anchor_bgr = cv2.imread(anchor_path) if anchor_path else None
         lead_anchor_bgr = cv2.imread(self._pick_look_anchor(shot, prof=self.artist) or "") if is_duet else None
         co_anchor_bgr = cv2.imread(self._pick_look_anchor(shot, prof=self.co_artist) or "") if is_duet and self.co_artist else None
 
-        req_face_gate = 0.64 if (is_dance or is_artist_act) else 0.68
-        req_beard_gate = 0.66 if is_artist_act else 0.70
         lora_kw = {"scale": 1.15} if has_lora else None
 
         best_bgr: Optional[np.ndarray] = None

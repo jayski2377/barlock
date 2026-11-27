@@ -426,6 +426,31 @@ def draw_wan_aapose_frame(
     return canvas
 
 
+def _interp_1d_valid(vals: np.ndarray, valid: np.ndarray, default_val: float, is_angle: bool = False) -> np.ndarray:
+    """Fill missing/low-confidence frames via linear interpolation (unwrapped for angles) so 0-conf frames never spike."""
+    n = len(vals)
+    if n == 0:
+        return np.zeros((0,), dtype=np.float32)
+    idx = np.arange(n, dtype=np.float32)
+    v_idx = np.where(valid)[0]
+    if len(v_idx) == 0:
+        return np.full((n,), default_val, dtype=np.float32)
+    v_vals = vals[v_idx].astype(np.float64)
+    if is_angle and len(v_vals) >= 2:
+        v_vals = np.unwrap(v_vals)
+    interp = np.interp(idx, v_idx.astype(np.float64), v_vals)
+    if len(interp) >= 5:
+        kernel = np.array([0.2, 0.6, 0.2], dtype=np.float64)
+        interp = np.pad(interp, (1, 1), mode="edge")
+        interp = np.convolve(interp, kernel, mode="valid")
+    return interp.astype(np.float32)
+
+
+def _blend_angle(a0: float, a1: float, alpha: float) -> float:
+    diff = math.atan2(math.sin(a1 - a0), math.cos(a1 - a0))
+    return a0 + alpha * diff
+
+
 def render_retargeted_wan_pose_mp4(
     keyframe_jpg: str,
     out_mp4: str,
@@ -439,7 +464,7 @@ def render_retargeted_wan_pose_mp4(
     width: int = 1024,
     height: int = 576,
 ) -> Optional[str]:
-    """Build a BPM-synced, keyframe-retargeted `Wan2.2` `AAPose` RGB skeleton `.mp4` on a `[0, 0, 0]` canvas."""
+    """Build a BPM-synced, anatomically rigid forward-kinematic `Wan2.2` `AAPose` RGB skeleton `.mp4` on `[0, 0, 0]`."""
     seq: Optional[Dict[str, object]] = None
     if custom_driver_mp4 and os.path.exists(custom_driver_mp4):
         try:
@@ -468,23 +493,83 @@ def render_retargeted_wan_pose_mp4(
     rh_src = np.asarray(seq["rhand"], dtype=np.float32)
     src_fps = float(seq.get("fps", 25.0))
     seq_bpm = float(seq.get("bpm", 110.0))
+    n_src = len(b_src)
+    if n_src == 0:
+        return None
 
-    # Reference median neck & shoulder width of the source motion clip
-    valid_necks = b_src[:, 1, 2] > 0.20
-    src_nx = float(np.median(b_src[valid_necks, 1, 0])) if np.any(valid_necks) else 0.50
-    src_ny = float(np.median(b_src[valid_necks, 1, 1])) if np.any(valid_necks) else 0.38
-    spans = np.hypot(b_src[:, 5, 0] - b_src[:, 2, 0], b_src[:, 5, 1] - b_src[:, 2, 1])
-    valid_sp = spans[(b_src[:, 2, 2] > 0.20) & (b_src[:, 5, 2] > 0.20)]
-    src_span = float(np.median(valid_sp)) if len(valid_sp) > 0 else 0.20
-    scale = float(np.clip(tgt_span / max(0.06, src_span), 0.52, 1.85))
+    # Work in aspect-corrected coordinates `(X = x * ar, Y = y)` so rotating limbs preserves exact pixel bone lengths!
+    ar = float(width) / max(1.0, float(height))
+    sh_span_px = float(np.clip(tgt_span * ar, 0.14, 0.58))
+    sh_half = 0.5 * sh_span_px
+    base_nx_px = float(tgt_nx * ar)
+    base_ny_px = float(tgt_ny)
+
+    # Pre-clean continuous anatomical angles & beat groove offsets from the real-human source clip
+    v_neck = b_src[:, 1, 2] > 0.25
+    src_nx_s = _interp_1d_valid(b_src[:, 1, 0] * ar, v_neck, 0.5 * ar)
+    src_ny_s = _interp_1d_valid(b_src[:, 1, 1], v_neck, 0.38)
+    # Remove slow camera walk-drift via moving window (or median) while keeping beat bounce & sway
+    win = min(max(9, int(round(src_fps * 1.2))), n_src)
+    if n_src >= 7:
+        pad_n = win // 2
+        kern = np.ones(win, dtype=np.float32) / float(win)
+        drift_x = np.convolve(np.pad(src_nx_s, (pad_n, win - 1 - pad_n), mode="edge"), kern, mode="valid")
+        drift_y = np.convolve(np.pad(src_ny_s, (pad_n, win - 1 - pad_n), mode="edge"), kern, mode="valid")
+    else:
+        drift_x = np.full_like(src_nx_s, float(np.median(src_nx_s)))
+        drift_y = np.full_like(src_ny_s, float(np.median(src_ny_s)))
+
+    v_sh = (b_src[:, 2, 2] > 0.25) & (b_src[:, 5, 2] > 0.25)
+    raw_spans = np.hypot((b_src[:, 5, 0] - b_src[:, 2, 0]) * ar, b_src[:, 5, 1] - b_src[:, 2, 1])
+    src_span_px = float(np.median(raw_spans[v_sh])) if np.any(v_sh) else 0.32
+    groove_scale = float(np.clip(sh_span_px / max(0.10, src_span_px), 0.55, 1.65))
+    groove_dx = np.clip((src_nx_s - drift_x) * groove_scale * 0.75, -0.38 * sh_half, 0.38 * sh_half)
+    groove_dy = np.clip((src_ny_s - drift_y) * groove_scale * 0.85, -0.28 * sh_half, 0.28 * sh_half)
+
+    raw_tilt = np.arctan2(b_src[:, 5, 1] - b_src[:, 2, 1], (b_src[:, 5, 0] - b_src[:, 2, 0]) * ar)
+    tilt_s = _interp_1d_valid(raw_tilt, v_sh, 0.0, is_angle=True)
+    tilt_delta = np.clip(tilt_s - float(np.median(tilt_s)), -0.20, 0.20)
+
+    def _limb_angle_series(j_parent: int, j_child: int, default_ang: float) -> np.ndarray:
+        valid_l = (b_src[:, j_parent, 2] > 0.25) & (b_src[:, j_child, 2] > 0.25)
+        dx_l = (b_src[:, j_child, 0] - b_src[:, j_parent, 0]) * ar
+        dy_l = b_src[:, j_child, 1] - b_src[:, j_parent, 1]
+        valid_l = valid_l & (np.hypot(dx_l, dy_l) > 0.015)
+        angs = np.arctan2(dy_l, dx_l)
+        return _interp_1d_valid(angs, valid_l, default_ang, is_angle=True)
+
+    ang_ru_s = _limb_angle_series(2, 3, math.radians(105.0))
+    ang_rf_s = _limb_angle_series(3, 4, math.radians(65.0))
+    ang_lu_s = _limb_angle_series(5, 6, math.radians(75.0))
+    ang_lf_s = _limb_angle_series(6, 7, math.radians(115.0))
+
+    # Extract exact Frame-0 bone lengths & starting angles from keyframe (or realistic human proportions)
+    k_b = kf_pose["body"] if kf_pose is not None else None
+    k_lh = kf_pose["lhand"] if kf_pose is not None else None
+    k_rh = kf_pose["rhand"] if kf_pose is not None else None
+
+    def _kf_bone(j_p: int, j_c: int, def_len: float, min_l: float, max_l: float, def_ang: float) -> Tuple[float, float]:
+        if k_b is not None and k_b[j_p, 2] > 0.22 and k_b[j_c, 2] > 0.22:
+            dx0 = float(k_b[j_c, 0] - k_b[j_p, 0]) * ar
+            dy0 = float(k_b[j_c, 1] - k_b[j_p, 1])
+            ln = float(np.hypot(dx0, dy0))
+            if ln > 0.01:
+                return float(np.clip(ln, min_l, max_l)), math.atan2(dy0, dx0)
+        return def_len, def_ang
+
+    len_rsh, ang_rsh0 = _kf_bone(1, 2, sh_half, 0.75 * sh_half, 1.25 * sh_half, math.pi)
+    len_lsh, ang_lsh0 = _kf_bone(1, 5, sh_half, 0.75 * sh_half, 1.25 * sh_half, 0.0)
+    len_ru, ang_ru0 = _kf_bone(2, 3, 1.28 * sh_half, 0.90 * sh_half, 1.65 * sh_half, math.radians(105.0))
+    len_rf, ang_rf0 = _kf_bone(3, 4, 1.15 * sh_half, 0.82 * sh_half, 1.55 * sh_half, math.radians(60.0))
+    len_lu, ang_lu0 = _kf_bone(5, 6, 1.28 * sh_half, 0.90 * sh_half, 1.65 * sh_half, math.radians(75.0))
+    len_lf, ang_lf0 = _kf_bone(6, 7, 1.15 * sh_half, 0.82 * sh_half, 1.55 * sh_half, math.radians(120.0))
+    len_rhip, ang_rhip0 = _kf_bone(1, 8, 2.25 * sh_half, 1.70 * sh_half, 2.90 * sh_half, math.radians(102.0))
+    len_lhip, ang_lhip0 = _kf_bone(1, 11, 2.25 * sh_half, 1.70 * sh_half, 2.90 * sh_half, math.radians(78.0))
 
     speed = compute_octave_aware_tempo_ratio(song_bpm, seq_bpm)
     raw_needed = int(math.ceil(duration_sec * target_fps / 4.0)) * 4
     total_out_frames = min(80, max(48, raw_needed)) if duration_sec <= 4.95 else max(48, raw_needed)
-    n_src = len(b_src)
     phase_offset = (shot_index * 19) % max(1, n_src)
-
-    # Ping-pong seamless loop index helper so long bars never jump discontinuously at clip end
     cycle_len = max(2, 2 * n_src - 2)
 
     def _sample_idx(f_out: int) -> int:
@@ -493,9 +578,7 @@ def render_retargeted_wan_pose_mp4(
         return pos if pos < n_src else (cycle_len - pos)
 
     si_0 = _sample_idx(0)
-    b_ref0 = b_src[si_0].copy()
-    lh_ref0 = lh_src[si_0].copy()
-    rh_ref0 = rh_src[si_0].copy()
+    g_dx0, g_dy0, tilt0 = float(groove_dx[si_0]), float(groove_dy[si_0]), float(tilt_delta[si_0])
 
     Path(out_mp4).parent.mkdir(parents=True, exist_ok=True)
     ff = imageio_ffmpeg.get_ffmpeg_exe()
@@ -533,51 +616,126 @@ def render_retargeted_wan_pose_mp4(
     )
     assert proc.stdin is not None
 
+    x_min_px, x_max_px = 0.12 * ar, 0.88 * ar
+    y_min_px, y_max_px = 0.24, 0.88
+
     for f_i in range(total_out_frames):
         si = _sample_idx(f_i)
-        b_cur = b_src[si].copy()
-        lh_cur = lh_src[si].copy()
-        rh_cur = rh_src[si].copy()
+        ramp = min(1.0, f_i / 8.0)
 
-        if kf_pose is not None:
-            k_b = kf_pose["body"]
-            k_lh = kf_pose["lhand"]
-            k_rh = kf_pose["rhand"]
-            for j in range(len(b_cur)):
-                if k_b[j, 2] > 0.22 and 0.03 <= k_b[j, 0] <= 0.97 and 0.03 <= k_b[j, 1] <= 0.95:
-                    dx = (b_src[si, j, 0] - b_ref0[j, 0]) * scale
-                    dy = (b_src[si, j, 1] - b_ref0[j, 1]) * scale
-                    b_cur[j, 0] = float(np.clip(k_b[j, 0] + dx, 0.05, 0.95))
-                    b_cur[j, 1] = float(np.clip(k_b[j, 1] + dy, 0.05, 0.92))
-                    b_cur[j, 2] = max(float(k_b[j, 2]), float(b_src[si, j, 2]), 0.65)
-                else:
-                    b_cur[j, 0] = float(np.clip(tgt_nx + (b_src[si, j, 0] - src_nx) * scale, 0.05, 0.95))
-                    b_cur[j, 1] = float(np.clip(tgt_ny + (b_src[si, j, 1] - src_ny) * scale, 0.05, 0.90))
+        b_cur = np.zeros((20, 3), dtype=np.float32)
+        nx_px = float(np.clip(base_nx_px + ramp * (float(groove_dx[si]) - g_dx0), 0.22 * ar, 0.78 * ar))
+        ny_px = float(np.clip(base_ny_px + ramp * (float(groove_dy[si]) - g_dy0), 0.16, 0.62))
+        d_tilt = ramp * (float(tilt_delta[si]) - tilt0)
 
-            # Anchor 21-finger hands directly to the retargeted wrist + finger delta so fingers articulate cleanly in-frame
-            for w_idx, h_cur, h_src_f, h_ref_f, k_h in (
-                (4, rh_cur, rh_src[si], rh_ref0, k_rh),
-                (7, lh_cur, lh_src[si], lh_ref0, k_lh),
-            ):
-                wx, wy = float(b_cur[w_idx, 0]), float(b_cur[w_idx, 1])
-                if float(np.mean(k_h[:, 2] > 0.22)) >= 0.50:
-                    w_dx = wx - float(k_b[w_idx, 0])
-                    w_dy = wy - float(k_b[w_idx, 1])
-                    f_dx = (h_src_f[:, 0] - h_ref_f[:, 0]) * scale * 0.65
-                    f_dy = (h_src_f[:, 1] - h_ref_f[:, 1]) * scale * 0.65
-                    h_cur[:, 0] = np.clip(k_h[:, 0] + w_dx + f_dx, 0.04, 0.96)
-                    h_cur[:, 1] = np.clip(k_h[:, 1] + w_dy + f_dy, 0.04, 0.93)
-                    h_cur[:, 2] = np.maximum(k_h[:, 2], 0.60)
-                else:
-                    rel_x = (h_src_f[:, 0] - b_src[si, w_idx, 0]) * scale
-                    rel_y = (h_src_f[:, 1] - b_src[si, w_idx, 1]) * scale
-                    h_cur[:, 0] = np.clip(wx + rel_x, 0.04, 0.96)
-                    h_cur[:, 1] = np.clip(wy + rel_y, 0.04, 0.93)
-        else:
-            # Fallback when keyframe has no detected skeleton (e.g. synthetic test frame): keep all limbs inside [0.05..0.90]
-            for arr in (b_cur, lh_cur, rh_cur):
-                arr[:, 0] = np.clip(tgt_nx + (arr[:, 0] - src_nx) * scale, 0.05, 0.95)
-                arr[:, 1] = np.clip(tgt_ny + (arr[:, 1] - src_ny) * scale, 0.05, 0.90)
+        b_cur[1] = [nx_px / ar, ny_px, 0.95]
+
+        # Rigid shoulders with natural beat shrug/tilt
+        rsh_x = nx_px + len_rsh * math.cos(ang_rsh0 + d_tilt)
+        rsh_y = ny_px + len_rsh * math.sin(ang_rsh0 + d_tilt)
+        lsh_x = nx_px + len_lsh * math.cos(ang_lsh0 + d_tilt)
+        lsh_y = ny_px + len_lsh * math.sin(ang_lsh0 + d_tilt)
+        b_cur[2] = [rsh_x / ar, rsh_y, 0.95]
+        b_cur[5] = [lsh_x / ar, lsh_y, 0.95]
+
+        # Forward-kinematic upper arms & forearms blended smoothly from Frame-0 into real performance gesture angles
+        ru_ang = _blend_angle(ang_ru0, float(ang_ru_s[si]), ramp * 0.85)
+        lu_ang = _blend_angle(ang_lu0, float(ang_lu_s[si]), ramp * 0.85)
+        rel_x = float(np.clip(rsh_x + len_ru * math.cos(ru_ang), x_min_px, x_max_px))
+        rel_y = float(np.clip(rsh_y + len_ru * math.sin(ru_ang), y_min_px, y_max_px))
+        lel_x = float(np.clip(lsh_x + len_lu * math.cos(lu_ang), x_min_px, x_max_px))
+        lel_y = float(np.clip(lsh_y + len_lu * math.sin(lu_ang), y_min_px, y_max_px))
+        b_cur[3] = [rel_x / ar, rel_y, 0.92]
+        b_cur[6] = [lel_x / ar, lel_y, 0.92]
+
+        rf_ang = _blend_angle(ang_rf0, float(ang_rf_s[si]), ramp * 0.92)
+        lf_ang = _blend_angle(ang_lf0, float(ang_lf_s[si]), ramp * 0.92)
+        rw_x = rel_x + len_rf * math.cos(rf_ang)
+        rw_y = rel_y + len_rf * math.sin(rf_ang)
+        lw_x = lel_x + len_lf * math.cos(lf_ang)
+        lw_y = lel_y + len_lf * math.sin(lf_ang)
+
+        # Keep wrists comfortably inside frame while preserving exact forearm bone length!
+        if not (x_min_px <= rw_x <= x_max_px and y_min_px <= rw_y <= y_max_px):
+            inward_r = math.atan2((ny_px + 0.75 * sh_half) - rel_y, (nx_px - 0.35 * sh_half) - rel_x)
+            rf_ang = _blend_angle(rf_ang, inward_r, 0.65)
+            rw_x = float(np.clip(rel_x + len_rf * math.cos(rf_ang), x_min_px, x_max_px))
+            rw_y = float(np.clip(rel_y + len_rf * math.sin(rf_ang), y_min_px, y_max_px))
+        if not (x_min_px <= lw_x <= x_max_px and y_min_px <= lw_y <= y_max_px):
+            inward_l = math.atan2((ny_px + 0.75 * sh_half) - lel_y, (nx_px + 0.35 * sh_half) - lel_x)
+            lf_ang = _blend_angle(lf_ang, inward_l, 0.65)
+            lw_x = float(np.clip(lel_x + len_lf * math.cos(lf_ang), x_min_px, x_max_px))
+            lw_y = float(np.clip(lel_y + len_lf * math.sin(lf_ang), y_min_px, y_max_px))
+
+        b_cur[4] = [rw_x / ar, rw_y, 0.92]
+        b_cur[7] = [lw_x / ar, lw_y, 0.92]
+
+        # Hips & optional full-body legs
+        rhip_x = nx_px + len_rhip * math.cos(ang_rhip0 - 0.35 * d_tilt)
+        rhip_y = ny_px + len_rhip * math.sin(ang_rhip0 - 0.35 * d_tilt)
+        lhip_x = nx_px + len_lhip * math.cos(ang_lhip0 - 0.35 * d_tilt)
+        lhip_y = ny_px + len_lhip * math.sin(ang_lhip0 - 0.35 * d_tilt)
+        if rhip_y < 0.96:
+            b_cur[8] = [float(np.clip(rhip_x / ar, 0.10, 0.90)), float(rhip_y), 0.85]
+        if lhip_y < 0.96:
+            b_cur[11] = [float(np.clip(lhip_x / ar, 0.10, 0.90)), float(lhip_y), 0.85]
+
+        if full_body:
+            for hj, kj, aj, fj in ((8, 9, 10, 19), (11, 12, 13, 18)):
+                if b_cur[hj, 2] > 0.2 and b_src[si, hj, 2] > 0.2 and b_src[si, kj, 2] > 0.2:
+                    ang_k = math.atan2(b_src[si, kj, 1] - b_src[si, hj, 1], (b_src[si, kj, 0] - b_src[si, hj, 0]) * ar)
+                    kx = b_cur[hj, 0] * ar + 1.85 * sh_half * math.cos(ang_k)
+                    ky = b_cur[hj, 1] + 1.85 * sh_half * math.sin(ang_k)
+                    if ky < 0.96:
+                        b_cur[kj] = [float(np.clip(kx / ar, 0.08, 0.92)), float(ky), 0.85]
+                        if b_src[si, aj, 2] > 0.2:
+                            ang_a = math.atan2(b_src[si, aj, 1] - b_src[si, kj, 1], (b_src[si, aj, 0] - b_src[si, kj, 0]) * ar)
+                            ax = kx + 1.80 * sh_half * math.cos(ang_a)
+                            ay = ky + 1.80 * sh_half * math.sin(ang_a)
+                            if ay < 0.98:
+                                b_cur[aj] = [float(np.clip(ax / ar, 0.08, 0.92)), float(ay), 0.85]
+                                b_cur[fj] = [float(np.clip((ax + 0.25 * sh_half) / ar, 0.08, 0.92)), float(min(0.98, ay + 0.02)), 0.80]
+
+            # Upper head joints when full_body=True (still zero mouth lock)
+            b_cur[0] = [nx_px / ar, max(0.05, ny_px - 0.85 * sh_half), 0.90]
+            b_cur[14] = [(nx_px - 0.16 * sh_half) / ar, max(0.04, ny_px - 1.00 * sh_half), 0.85]
+            b_cur[15] = [(nx_px + 0.16 * sh_half) / ar, max(0.04, ny_px - 1.00 * sh_half), 0.85]
+            b_cur[16] = [(nx_px - 0.34 * sh_half) / ar, max(0.04, ny_px - 0.95 * sh_half), 0.80]
+            b_cur[17] = [(nx_px + 0.34 * sh_half) / ar, max(0.04, ny_px - 0.95 * sh_half), 0.80]
+
+        # 21-keypoint hands anchored rigidly to each retargeted wrist with true human hand radius (`0.54 * sh_half`)
+        hand_target_rad = 0.54 * sh_half
+
+        def _retarget_hand(wx_px: float, wy_px: float, h_src_f: np.ndarray, k_h0: Optional[np.ndarray]) -> np.ndarray:
+            out_h = np.zeros((21, 3), dtype=np.float32)
+            has_src = float(np.mean(h_src_f[:, 2] > 0.22)) >= 0.45
+            has_kf = k_h0 is not None and float(np.mean(k_h0[:, 2] > 0.22)) >= 0.45
+            if not has_src and not has_kf:
+                return out_h
+
+            def _norm_rel(h_arr: np.ndarray) -> np.ndarray:
+                rx = (h_arr[:, 0] - h_arr[0, 0]) * ar
+                ry = h_arr[:, 1] - h_arr[0, 1]
+                max_r = float(np.max(np.hypot(rx, ry)))
+                s_h = hand_target_rad / max(0.025, max_r) if max_r > 0.005 else 1.0
+                s_h = float(np.clip(s_h, 0.35, 2.2))
+                return np.stack([rx * s_h, ry * s_h], axis=1)
+
+            if has_src and has_kf and k_h0 is not None:
+                rel = (1.0 - ramp) * _norm_rel(k_h0) + ramp * _norm_rel(h_src_f)
+            elif has_src:
+                rel = _norm_rel(h_src_f)
+            else:
+                assert k_h0 is not None
+                rel = _norm_rel(k_h0)
+
+            out_h[:, 0] = np.clip((wx_px + rel[:, 0]) / ar, 0.06, 0.94)
+            out_h[:, 1] = np.clip(wy_px + rel[:, 1], 0.15, 0.92)
+            out_h[:, 2] = 0.85
+            return out_h
+
+        rh_cur = _retarget_hand(rw_x, rw_y, rh_src[si], k_rh)
+        lh_cur = _retarget_hand(lw_x, lw_y, lh_src[si], k_lh)
 
         frame_bgr = draw_wan_aapose_frame(
             height=height,

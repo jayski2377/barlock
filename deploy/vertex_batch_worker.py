@@ -193,6 +193,7 @@ def main() -> None:
     ap.add_argument("--assemble-when-done", action="store_true")
     ap.add_argument("--weights-root", default="/weights")
     ap.add_argument("--wan-repo", default="/opt/Wan2.2")
+    ap.add_argument("--regen-keyframes", action="store_true", help="Force regenerating keyframes even if already in GCS")
     args = ap.parse_args()
 
     import torch
@@ -296,10 +297,10 @@ def main() -> None:
     kf_gen: Optional[OpenSourceKeyframeGenerator] = None
     try:
         for s in ordered_shots:
-            if not only_set and s.shot_id in existing_kfs:
+            if not args.regen_keyframes and s.shot_id in existing_kfs:
                 continue
             kf_blob_key = f"{prefix}/keyframes/{s.shot_id}.jpg"
-            if not only_set and bucket.blob(kf_blob_key).exists():
+            if not args.regen_keyframes and bucket.blob(kf_blob_key).exists():
                 continue
             kf_lock = None
             if not only_set:
