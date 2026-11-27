@@ -220,30 +220,32 @@ def _install_wan_sdpa_fallback(wan_repo: Path) -> None:
         if q_scale is not None:
             q = q * q_scale
 
-        if q_lens is None and k_lens is None:
-            qh = q.transpose(1, 2).to(dtype)
-            kh = k.transpose(1, 2).to(dtype)
-            vh = v.transpose(1, 2).to(dtype)
-            out = F.scaled_dot_product_attention(
-                qh, kh, vh, attn_mask=None, dropout_p=dropout_p, is_causal=causal, scale=softmax_scale
-            )
-            return out.transpose(1, 2).contiguous().to(out_dtype)
+        with torch.amp.autocast("cuda", enabled=False):
+            if q_lens is None and k_lens is None:
+                qh = q.transpose(1, 2).contiguous().to(dtype)
+                kh = k.transpose(1, 2).contiguous().to(dtype)
+                vh = v.transpose(1, 2).contiguous().to(dtype)
+                out = F.scaled_dot_product_attention(
+                    qh, kh, vh, attn_mask=None, dropout_p=dropout_p, is_causal=causal, scale=softmax_scale
+                )
+                return out.transpose(1, 2).contiguous().to(out_dtype)
 
-        outputs = []
-        for i in range(b):
-            ql = int(q_lens[i].item()) if q_lens is not None else q.size(1)
-            kl = int(k_lens[i].item()) if k_lens is not None else k.size(1)
-            qi = q[i : i + 1, :ql].transpose(1, 2).to(dtype)
-            ki = k[i : i + 1, :kl].transpose(1, 2).to(dtype)
-            vi = v[i : i + 1, :kl].transpose(1, 2).to(dtype)
-            oi = F.scaled_dot_product_attention(
-                qi, ki, vi, attn_mask=None, dropout_p=dropout_p, is_causal=causal, scale=softmax_scale
-            ).transpose(1, 2)
-            if ql < q.size(1):
-                pad = torch.zeros((1, q.size(1) - ql, oi.size(2), oi.size(3)), dtype=oi.dtype, device=oi.device)
-                oi = torch.cat([oi, pad], dim=1)
-            outputs.append(oi)
-        return torch.cat(outputs, dim=0).contiguous().to(out_dtype)
+            outputs = []
+            seq_q, seq_k = q.size(1), k.size(1)
+            for i in range(b):
+                ql = int(q_lens[i].item()) if q_lens is not None else seq_q
+                kl = int(k_lens[i].item()) if k_lens is not None else seq_k
+                qi = q[i : i + 1, :ql].transpose(1, 2).contiguous().to(dtype)
+                ki = k[i : i + 1, :kl].transpose(1, 2).contiguous().to(dtype)
+                vi = v[i : i + 1, :kl].transpose(1, 2).contiguous().to(dtype)
+                oi = F.scaled_dot_product_attention(
+                    qi, ki, vi, attn_mask=None, dropout_p=dropout_p, is_causal=causal, scale=softmax_scale
+                ).transpose(1, 2)
+                if ql < seq_q:
+                    pad = torch.zeros((1, seq_q - ql, oi.size(2), oi.size(3)), dtype=oi.dtype, device=oi.device)
+                    oi = torch.cat([oi, pad], dim=1)
+                outputs.append(oi)
+            return torch.cat(outputs, dim=0).contiguous().to(out_dtype)
 
     wan_attn.flash_attention = _sdpa_flash_attention
     for mod_name, mod_obj in list(sys.modules.items()):
