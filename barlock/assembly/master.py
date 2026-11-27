@@ -90,6 +90,12 @@ def number_overlay_filter(pos: int, shot_id: str, vertical: bool = False) -> str
 def film_look_grade_filter(film_look: str) -> str:
     """Return FFmpeg color-normalization + organic film-grain filter so every shot shares one camera reel look."""
     key = (film_look or "kodak_35mm").lower().strip()
+    if key == "gta6_vice":
+        return (
+            "eq=contrast=1.08:saturation=1.14,"
+            "colorbalance=rs=-0.02:bs=0.03:rm=0.03:bm=-0.01:rh=0.05:gh=0.01:bh=-0.03,"
+            "unsharp=5:5:0.32:5:5:0.0,noise=alls=2:allf=t+u"
+        )
     if key == "vintage_16mm":
         return "eq=contrast=1.06:brightness=0.01:saturation=0.94,colorbalance=rs=0.04:gs=0.01:bs=-0.04:rh=0.05:gh=0.02:bh=-0.03,noise=alls=7:allf=t+u"
     if key == "golden_hour":
@@ -109,36 +115,15 @@ def beat_reactive_fx_filter(
     beat_events: Optional[Sequence[BeatEvent]] = None,
     genre: str = "",
 ) -> str:
-    """Return comma-safe FFmpeg organic handheld camera breathing + downbeat/808 exposure pulse filter."""
+    """Return zero-jitter Lanczos 1080p scale + subtle cut-entry anamorphic rolloff (no whole-pixel crop wobble)."""
     low_g = (genre or "").lower()
     calm = any(k in low_g for k in ("ballad", "gospel", "acoustic", "folk"))
-    amp_x = 7 if calm else 14
-    amp_y = 5 if calm else 9
-    ph = round((shot.position % 11) * 0.63, 2)
-    cam_breathe = (
-        f"scale=1984:1116:flags=lanczos,"
-        f"crop=1920:1080:x='32+{amp_x}*sin(2.15*t+{ph})':y='18+{amp_y}*cos(1.65*t+{ph})'"
-    )
-
-    # Cut-entry subtle anamorphic flash roll-off + up to 4 strongest downbeat/808 hits inside this shot
-    b_terms = ["0.036*exp(-t*22)"]
-    c_terms = ["1"]
-    if beat_events:
-        local_hits = [
-            round(e.time_sec - shot.start_sec, 3)
-            for e in beat_events
-            if e.strength >= 0.85 and (shot.start_sec + 0.08) <= e.time_sec <= (shot.end_sec - 0.08)
-        ]
-        for rel_t in local_hits[:4]:
-            dt = f"((t-{rel_t:.3f})/0.075)"
-            b_terms.append(f"0.044*exp(-{dt}*{dt})")
-            c_terms.append(f"0.055*exp(-{dt}*{dt})")
-
-    if calm and len(b_terms) == 1:
-        return cam_breathe
-    b_expr = "+".join(b_terms)
-    c_expr = "+".join(c_terms)
-    return f"{cam_breathe},eq=eval=frame:brightness='{b_expr}':contrast='{c_expr}'"
+    clean_scale = "scale=1920:1080:flags=lanczos"
+    if calm:
+        return clean_scale
+    b_expr = "0.022*exp(-t*22)"
+    c_expr = "1+0.025*exp(-t*22)"
+    return f"{clean_scale},eq=eval=frame:brightness='{b_expr}':contrast='{c_expr}'"
 
 
 def kinetic_lyric_filter(shot: ShotSpec, vertical: bool = False) -> str:
@@ -602,10 +587,19 @@ def assemble_project_deliverables(
     numbered_master_name: Optional[str] = None,
     batch1_name: Optional[str] = None,
     batch2_name: Optional[str] = None,
+    strict_qa: bool = False,
 ) -> Dict[str, object]:
     """Assemble clean `16:9` master (with credits + logo), numbered `#1..#N` review master, batch cuts,
     face-tracked `9:16` (`1080x1920`) & `16:9` social reels, per-clip MP4s, 3-frame thumbs, and `approval_dashboard.html`.
     """
+    if strict_qa and manifest.qa_report:
+        failed_shots = [
+            f"#{q.position} {sid}: {'; '.join(q.failure_reasons)}"
+            for sid, q in manifest.qa_report.items()
+            if not q.passed
+        ]
+        if failed_shots:
+            raise RuntimeError("Refusing to assemble master with failed QA clips: " + " | ".join(failed_shots))
     ff = imageio_ffmpeg.get_ffmpeg_exe()
     out = Path(out_dir)
     rev_dir = out / "review"

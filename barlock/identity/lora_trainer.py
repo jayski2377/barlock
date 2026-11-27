@@ -116,10 +116,10 @@ def train_flux_schnell_character_lora(
     dataset_dir: str,
     output_safetensors_path: str,
     model_id_or_path: str = "unsloth/FLUX.1-schnell",
-    steps: int = 240,
-    rank: int = 16,
-    lr: float = 1.2e-4,
-    train_res: int = 768,
+    steps: int = 420,
+    rank: int = 32,
+    lr: float = 1.4e-4,
+    train_res: int = 1024,
     seed: int = 42,
 ) -> str:
     """Train a real `FLUX.1-schnell` (`Apache-2.0`) Character LoRA in pure PyTorch on a 24GB GPU.
@@ -204,11 +204,21 @@ def train_flux_schnell_character_lora(
         r=rank,
         lora_alpha=rank,
         init_lora_weights="gaussian",
-        target_modules=["to_q", "to_k", "to_v", "to_out.0"],
+        target_modules=[
+            "to_q",
+            "to_k",
+            "to_v",
+            "to_out.0",
+            "add_q_proj",
+            "add_k_proj",
+            "add_v_proj",
+            "to_add_out",
+        ],
     )
     transformer.add_adapter(lora_cfg)
     trainable_params = [p for p in transformer.parameters() if p.requires_grad]
     optimizer = torch.optim.AdamW(trainable_params, lr=lr, weight_decay=1e-4)
+    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(1, steps), eta_min=lr * 0.15)
 
     # Pack helper matching FluxPipeline._pack_latents (2x2 patchify)
     def pack_latents(lat: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
@@ -258,6 +268,7 @@ def train_flux_schnell_character_lora(
         loss.backward()
         torch.nn.utils.clip_grad_norm_(trainable_params, 1.0)
         optimizer.step()
+        scheduler.step()
 
         if step % 40 == 0 or step == steps:
             print(f"[FluxLoRA] step {step}/{steps} loss={loss.item():.4f}", flush=True)

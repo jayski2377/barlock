@@ -253,13 +253,16 @@ class ClipQualityInspector:
         bilabial_apertures: List[float] = []
         vowel_apertures: List[float] = []
 
+        has_spoken_vocals = bool(shot.active_vocal_ratio >= 0.03 or len(shot.words) > 0)
+        check_lips = (not is_dance) and ((not is_artist_action) or has_spoken_vocals)
+
         idx = 0
         while True:
             ok, bgr = cap.read()
             if not ok or bgr is None:
                 break
             need_full = idx in sample_indices
-            need_mouth = (not is_artist_action) and ((idx % step) == 0 or (idx in bilabial_frames) or (idx in vowel_frames))
+            need_mouth = check_lips and ((idx % step) == 0 or (idx in bilabial_frames) or (idx in vowel_frames))
             if need_full or need_mouth:
                 if is_duet:
                     faces = self.engine.analyze_all_faces(bgr, score_thr=0.35)
@@ -348,6 +351,8 @@ class ClipQualityInspector:
         scene_motion = score_scene_motion_energy(clip_mp4_path)
         if is_artist_action and scene_motion < 0.18:
             reasons.append(f"Artist action shot is too static (motion={scene_motion:.2f} < 0.18)")
+        elif shot.kind == ShotKind.VOCAL_PERFORMANCE and scene_motion < 0.10:
+            reasons.append(f"Vocal performance body and hands are too static (motion={scene_motion:.2f} < 0.10)")
 
         dance_sync = 1.0
         if is_dance:
@@ -357,7 +362,7 @@ class ClipQualityInspector:
 
         # Phoneme-level bilabial closure score (`open_vowel` aperture vs `bilabial_closure` M/B/P aperture)
         bilabial_score = 1.0
-        if not is_dance and not is_artist_action and len(bilabial_apertures) >= 2 and len(vowel_apertures) >= 2:
+        if check_lips and len(bilabial_apertures) >= 2 and len(vowel_apertures) >= 2:
             b_med = float(np.percentile(bilabial_apertures, 40))
             v_med = float(np.percentile(vowel_apertures, 75))
             diff = v_med - b_med
@@ -366,9 +371,9 @@ class ClipQualityInspector:
                 reasons.append(f"Lips failed to close on M/B/P bilabials relative to vowels (score={bilabial_score:.2f})")
 
         # Correlate optical mouth-aperture dynamics against dry vocal activity in `[shot.start_sec, shot.end_sec]`
-        lip_corr = 1.0 if (is_dance or is_artist_action) else 0.5
+        lip_corr = 1.0 if not check_lips else 0.0
         stillness = 1.0
-        if not is_dance and not is_artist_action and dry_vocal_16k_path and Path(dry_vocal_16k_path).exists() and len(mouth_vals) >= 6:
+        if check_lips and dry_vocal_16k_path and Path(dry_vocal_16k_path).exists() and len(mouth_vals) >= 6:
             wav, _ = librosa.load(
                 dry_vocal_16k_path,
                 sr=16000,
@@ -388,13 +393,17 @@ class ClipQualityInspector:
                     lip_corr = float(np.corrcoef(v_interp, m_dyn)[0, 1])
                     if np.isnan(lip_corr):
                         lip_corr = 0.0
-                elif float(np.ptp(m_arr)) < 0.014 and float(np.mean(v_interp)) > 0.18:
+                elif float(np.ptp(m_arr)) >= 0.032 and float(np.mean(v_interp > 0.12)) >= 0.70:
+                    # Continuous fast rap bar with zero rest pauses (v_interp stays near ceiling; verify real jaw excursion!)
+                    lip_corr = round(float(np.clip((np.ptp(m_arr) - 0.015) * 6.0, 0.0, 0.85)), 4)
+                elif float(np.ptp(m_arr)) < 0.018 and float(np.max(v_interp)) > 0.18:
                     lip_corr = 0.0
                     reasons.append("Mouth remained frozen during active solo vocals")
+                elif float(np.max(v_interp)) <= 0.06:
+                    lip_corr = 1.0
 
                 # Sustained vocal rest stillness: check only true pauses (>= 0.36s continuous silence away from word edges)
                 raw_silent = v_interp < 0.04
-                # Erode by 2 samples (~160ms at 12.5Hz) on each side so stop-consonant closures (p/t/k/b) inside words are excluded
                 sustained_silent = raw_silent.copy()
                 for pad_s in (1, 2):
                     if len(sustained_silent) > 2 * pad_s:
@@ -409,13 +418,10 @@ class ClipQualityInspector:
                     if stillness < 0.65:
                         reasons.append(f"Mouth jittered during sustained vocal pause (stillness={stillness:.2f})")
 
-                # In wall-to-wall fast rap bars (high sustained vocal duty cycle with few/no rests),
-                # RMS envelope stays near ceiling while mouth alternates open vowels and M/B/P closures.
-                if float(np.mean(v_interp > 0.15)) >= 0.72 and bilabial_score >= 0.70 and float(np.ptp(m_arr)) >= 0.035:
-                    lip_corr = max(lip_corr, round(0.32 * bilabial_score, 4))
-
                 if lip_corr < self.min_lip_corr and "Mouth remained frozen during active solo vocals" not in reasons:
                     reasons.append(f"Weak lip-to-vocal sync correlation ({lip_corr:.2f} < {self.min_lip_corr:.2f})")
+        elif check_lips and (not dry_vocal_16k_path or not Path(dry_vocal_16k_path).exists()):
+            lip_corr = 1.0
 
         return QAResult(
             shot_id=shot.shot_id,

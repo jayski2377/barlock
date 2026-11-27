@@ -1,4 +1,4 @@
-# Cloud Run L4 (24GB) / Vertex AI A100 (40GB) / Local Docker GPU Worker for BarLock v0.5.0 (Apache-2.0)
+# Cloud Run L4 (24GB) / Vertex AI A100 (40GB) / Local Docker GPU Worker for BarLock v0.6.0 (Apache-2.0)
 FROM pytorch/pytorch:2.5.1-cuda12.4-cudnn9-runtime
 
 ENV DEBIAN_FRONTEND=noninteractive \

@@ -58,9 +58,9 @@ def slice_dry_vocal_wav(
     start_sec: float,
     duration_sec: float,
     out_wav: str,
-    tail_pad_sec: float = 0.24,
+    tail_pad_sec: float = 0.02,
 ) -> str:
-    """Slice exact `[start_sec, start_sec + duration_sec]` from 16kHz dry vocal with clean silent tail pad."""
+    """Slice exact `[start_sec, start_sec + duration_sec]` from 16kHz dry vocal (zero excess pad that triggers 2nd chunk)."""
     wav, _ = librosa.load(dry_vocal_16k_path, sr=16000, mono=True)
     s0 = max(0, int(round(start_sec * 16000)))
     target_len = int(round((duration_sec + tail_pad_sec) * 16000))
@@ -77,12 +77,20 @@ def compose_shot_prompt(
     shot: ShotSpec,
     wider_retry: bool = False,
     co_artist: Optional[ArtistProfile] = None,
+    film_look: str = "kodak_35mm",
 ) -> str:
+    is_gta = (film_look or "").lower().strip() == "gta6_vice"
+    style_lead = "Single unbroken GTA 6 Vice-City stylized luxury cinema shot" if is_gta else "Single unbroken live-action 35mm anamorphic cinema shot"
+    style_tail = (
+        "Rich Rockstar GTA 6 Leonida RAGE-engine cinematic lighting, saturated Vice-City sunset and neon reflections, zero text or logos."
+        if is_gta
+        else "Directional cinema lighting, natural film grain, zero text or logos."
+    )
     if shot.kind == ShotKind.CINEMA_ACTION:
-        return (
-            f"Single unbroken live-action 35mm anamorphic cinema shot, no scene cuts. "
-            f"{shot.camera_motion}. {shot.environment_prompt}. Directional cinema lighting, natural film grain, zero text or logos."
-        )
+        from barlock.synthesis.keyframes import enforce_forward_vehicle_physics
+
+        safe_env = enforce_forward_vehicle_physics(shot.environment_prompt)
+        return f"{style_lead}, no scene cuts. {shot.camera_motion}. {safe_env}. {style_tail}"
 
     if shot.kind == ShotKind.DUET_PERFORMANCE and co_artist is not None:
         lead_fb = [b for b in (artist.hair_or_headwear_notes, artist.eyewear_style, artist.wardrobe_notes) if b]
@@ -117,18 +125,25 @@ def compose_shot_prompt(
 
     if shot.kind == ShotKind.ARTIST_ACTION:
         beard_txt = f" Keep {active_artist.facial_hair_notes} sharp and unchanged." if active_artist.facial_hair_notes else ""
+        voc_act_txt = (
+            " Delivering spoken ad-libs and lyrics naturally in rhythm while moving with active upper-body and hand energy."
+            if (shot.active_vocal_ratio >= 0.02 or len(shot.words) > 0)
+            else " Fluid natural human walking, shoulder swagger, and expressive hand movement."
+        )
         return (
-            f"Single unbroken live-action 35mm anamorphic music video lifestyle action shot of {active_artist.trigger_token}, no scene cuts. "
-            f"{shot.camera_motion}. {active_artist.stage_name} {wardrobe_txt}, {shot.environment_prompt}.{beard_txt} "
-            f"Fluid natural human walking and body motion, rich directional cinema lighting, natural film grain, zero text or logos."
+            f"{style_lead} of {active_artist.trigger_token}, no scene cuts. "
+            f"{shot.camera_motion}. {active_artist.stage_name} {wardrobe_txt}, {shot.environment_prompt}.{beard_txt}"
+            f"{voc_act_txt} {style_tail}"
         )
 
     head_top_rule = "with full headwear crown clearly visible" if active_artist.require_headwear else "with full head and hair clearly framed"
-    framing_txt = (
-        f"Waist-up medium wide 35mm framing {head_top_rule} and torso visible"
-        if (wider_retry or shot.framing == FramingStyle.WAIST_UP)
-        else f"Three-quarter medium 35mm framing {head_top_rule}"
-    )
+    framing_by_kind = {
+        FramingStyle.FULL_BODY: f"Wide 24mm full-body framing {head_top_rule} and head-to-shoe stance",
+        FramingStyle.THREE_QUARTER: f"Dynamic 35mm knees-up three-quarter framing {head_top_rule} and active arms",
+        FramingStyle.WAIST_UP: f"Dynamic 35mm waist-up medium-wide framing {head_top_rule} and active forearms and hands",
+        FramingStyle.CHEST_UP: f"Dynamic 35mm waist-up performance framing {head_top_rule} and active hands",
+    }
+    framing_txt = framing_by_kind.get(shot.framing, framing_by_kind[FramingStyle.WAIST_UP])
 
     eff_style = shot.motion_style or select_vocal_motion_style(active_artist.genre, active_artist.vocal_delivery, shot.position, shot.section)
     gesture_cue = PERFORMANCE_MOTION_STYLES.get(eff_style, PERFORMANCE_MOTION_STYLES["rap_point_handheld"])["prompt_cue"]
@@ -147,16 +162,16 @@ def compose_shot_prompt(
 
     beard_txt = f" Keep {active_artist.facial_hair_notes} sharp and unchanged." if active_artist.facial_hair_notes else ""
     return (
-        f"Single unbroken live-action 35mm music video performance shot of {active_artist.trigger_token}, no scene cuts. "
+        f"{style_lead} of {active_artist.trigger_token}, no scene cuts. "
         f"{framing_txt}. {shot.camera_motion}. {active_artist.stage_name} {wardrobe_txt}, {perf_txt} "
-        f"in {shot.environment_prompt}.{beard_txt} Face and mouth stay clearly visible, "
-        f"crisp natural teeth and lip articulation, zero text or logos."
+        f"in {shot.environment_prompt}.{beard_txt} Crisp natural teeth, tongue, and lip articulation on every syllable, "
+        f"expressive moving hands and upper body locked to the beat, zero text or logos."
     )
 
 
 def _valid_wan_s2v_frames(duration_sec: float, sample_fps: int = 16) -> int:
     """`WanS2V.generate` requires `infer_frames` to be a multiple of `4` (`4n`, max `80` per FramePack chunk)."""
-    needed = int(math.ceil((duration_sec + 0.12) * sample_fps / 4.0)) * 4
+    needed = int(math.ceil(duration_sec * sample_fps / 4.0)) * 4
     return min(80, max(48, needed))
 
 
@@ -245,9 +260,10 @@ class LocalGPUSynthWorker:
         wan_repo: str = "/opt/Wan2.2",
         infinitetalk_repo: str = "/opt/InfiniteTalk",
         multitalk_repo: str = "/opt/MultiTalk",
-        use_lightx2v_4step: bool = True,
-        enable_neural_upscale: bool = True,
-        sampling_steps_s2v: int = 16,
+        use_lightx2v_4step: bool = False,
+        enable_neural_upscale: bool = False,
+        sampling_steps_s2v: int = 20,
+        film_look: str = "kodak_35mm",
     ):
         self.weights_root = Path(weights_root)
         self.wan_repo = Path(wan_repo)
@@ -256,6 +272,7 @@ class LocalGPUSynthWorker:
         self.use_lightx2v_4step = use_lightx2v_4step
         self.enable_neural_upscale = enable_neural_upscale
         self.sampling_steps_s2v = sampling_steps_s2v
+        self.film_look = film_look
         self.ff = imageio_ffmpeg.get_ffmpeg_exe()
 
         self._s2v_engine = None
@@ -582,12 +599,13 @@ class LocalGPUSynthWorker:
         self._ensure_wan_sys_path()
         from wan.configs import MAX_AREA_CONFIGS
 
-        prompt = compose_shot_prompt(artist, shot, wider_retry=wider_retry, co_artist=co_artist)
+        prompt = compose_shot_prompt(artist, shot, wider_retry=wider_retry, co_artist=co_artist, film_look=self.film_look)
         tmp_raw = out_mp4 + f".raw_{seed}.mp4"
         vram_gb = torch.cuda.get_device_properties(0).total_memory / 1e9 if torch.cuda.is_available() else 24.0
         offload_flag = vram_gb < 75.0
-        # Exact 16:9 latent grid (1024x576, divisible by 16) -> 2x RealESRGAN_x2plus neural upscale to 2048x1152 -> 1920x1080
-        s2v_area = 1024 * 576
+        # Native 720p (`1280x720`) on >=36GB GPUs (A100/L40S/H100) for sharp teeth/lips without GAN plastic upscaling; `1024x576` on 24GB L4
+        s2v_w, s2v_h = (1280, 720) if vram_gb >= 36.0 else (1024, 576)
+        s2v_area = s2v_w * s2v_h
 
         aligned_pose_mp4: Optional[str] = None
         active_artist_for_pose = co_artist if (shot.performer_slot == "feature" and co_artist is not None) else artist
@@ -597,7 +615,7 @@ class LocalGPUSynthWorker:
             if is_fb:
                 style_key = shot.choreography_style or "hiphop_bounce"
             elif shot.kind == ShotKind.ARTIST_ACTION:
-                style_key = shot.motion_style or ("dance_club_rhythm" if shot.position % 2 == 0 else "rap_chain_bounce")
+                style_key = shot.motion_style or ("rap_arms_wide" if shot.position % 2 == 0 else "rap_chain_bounce")
             else:
                 style_key = shot.motion_style or select_vocal_motion_style(
                     active_artist_for_pose.genre,
@@ -617,8 +635,8 @@ class LocalGPUSynthWorker:
                     custom_driver_mp4=src_drv if (src_drv and os.path.exists(src_drv)) else None,
                     full_body=is_fb,
                     target_fps=16,
-                    width=1024,
-                    height=576,
+                    width=s2v_w,
+                    height=s2v_h,
                 )
             except Exception as pose_exc:
                 print(f"[MotionDriver] Pose conditioning warning on {shot.shot_id}: {pose_exc}", flush=True)
@@ -818,17 +836,24 @@ class LocalGPUSynthWorker:
                     _, undo_records = merge_lora_safetensors_in_place(target_mod, active_artist.wan_lora_safetensors, scale=lora_scale)
 
                 silent_artist_wav: Optional[str] = None
-                s2v_audio_arg = str(vocal_slice_wav)
-                if shot.active_vocal_ratio < 0.01 and shot.kind != ShotKind.ARTIST_ACTION:
+                has_real_vocals = bool(
+                    vocal_slice_wav
+                    and os.path.exists(vocal_slice_wav)
+                    and (shot.active_vocal_ratio >= 0.01 or len(shot.words) > 0)
+                )
+                if has_real_vocals:
+                    s2v_audio_arg = str(vocal_slice_wav)
+                else:
                     silent_artist_wav = str(Path(tempfile.gettempdir()) / f"silent_act_{shot.shot_id}_{seed}.wav")
                     sf.write(
                         silent_artist_wav,
-                        np.zeros(int((shot.duration_sec + 0.35) * 16000), dtype=np.float32),
+                        np.zeros(int((shot.duration_sec + 0.02) * 16000), dtype=np.float32),
                         16000,
                         subtype="PCM_16",
                     )
                     s2v_audio_arg = silent_artist_wav
 
+                explicit_repeats = 1 if shot.duration_sec <= 4.95 else None
                 try:
                     with torch.no_grad():
                         vid = s2v.generate(
@@ -839,14 +864,14 @@ class LocalGPUSynthWorker:
                             tts_prompt_audio=None,
                             tts_prompt_text=None,
                             tts_text=None,
-                            num_repeat=None,
+                            num_repeat=explicit_repeats,
                             pose_video=aligned_pose_mp4,
                             max_area=s2v_area,
                             infer_frames=s2v_frames,
                             shift=3.0,
                             sample_solver="unipc",
                             sampling_steps=4 if self.use_lightx2v_4step else self.sampling_steps_s2v,
-                            guide_scale=1.0 if self.use_lightx2v_4step else 4.5,
+                            guide_scale=1.0 if self.use_lightx2v_4step else 4.8,
                             seed=seed,
                             offload_model=offload_flag,
                             init_first_frame=True,
@@ -861,7 +886,7 @@ class LocalGPUSynthWorker:
             if aligned_pose_mp4 and os.path.exists(aligned_pose_mp4):
                 os.remove(aligned_pose_mp4)
 
-        # Neural Super-Resolution (`RealESRGAN_x2plus` CUDA FP16 -> `1920x1080` 25fps + 35mm cinema grain)
+        # Clean 1080p 25fps cinema mastering (default: zero RealESRGAN plastic teeth/skin smearing or tile shimmer!)
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
         try:
@@ -871,7 +896,7 @@ class LocalGPUSynthWorker:
                 self._upscaler.upscale_video_to_1080p(tmp_raw, out_mp4, target_fps=25, target_width=1920, target_height=1080)
             else:
                 Path(out_mp4).parent.mkdir(parents=True, exist_ok=True)
-                vf = "scale=1920:1080:flags=lanczos,fps=25,unsharp=5:5:0.42:5:5:0.0,noise=alls=2:allf=t+u,format=yuv420p"
+                vf = "scale=1920:1080:flags=lanczos,fps=25,unsharp=5:5:0.28:5:5:0.0,format=yuv420p"
                 subprocess.run(
                     [
                         self.ff, "-nostdin", "-loglevel", "error", "-y", "-i", tmp_raw,
@@ -938,7 +963,9 @@ class SelfHealingRenderOrchestrator:
                 eff_driver = self.vibe_driver_video_path
 
         tmp_wav = None
-        if shot.kind not in (ShotKind.CINEMA_ACTION, ShotKind.ARTIST_ACTION):
+        if shot.kind != ShotKind.CINEMA_ACTION and (
+            shot.kind != ShotKind.ARTIST_ACTION or shot.active_vocal_ratio >= 0.01 or len(shot.words) > 0
+        ):
             tmp_wav = str(Path(tempfile.gettempdir()) / f"bl_voc_{shot.shot_id}.wav")
             slice_dry_vocal_wav(self.dry_vocal_16k_path, shot.start_sec, shot.duration_sec, tmp_wav)
 

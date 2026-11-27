@@ -204,7 +204,19 @@ def build_beat_locked_timeline(
 
     min_f = int(round(min_shot_sec * fps))
     tgt_f = int(round(target_shot_sec * fps))
-    max_f = int(round(max_shot_sec * fps))
+    max_f = int(round(min(4.60, max_shot_sec) * fps))
+
+    def _word_slice_penalty(f_idx: int) -> float:
+        t_cut = f_idx / float(fps)
+        pen = 0.0
+        for w in words:
+            if (w.start_sec - 0.03) < t_cut < (w.end_sec + 0.04):
+                pen += 0.75
+                break
+        a_i = max(0, min(len(act_50hz) - 1, int(round(t_cut * 50))))
+        if len(act_50hz) and float(act_50hz[a_i]) > 0.14:
+            pen += 0.30
+        return pen
 
     cut_frames = [0]
     cur = 0
@@ -216,7 +228,11 @@ def build_beat_locked_timeline(
         if in_win:
             best = max(
                 in_win,
-                key=lambda e: e.strength - 0.28 * (abs(e.frame_idx - (cur + tgt_f)) / float(max_f - min_f + 1)),
+                key=lambda e: (
+                    e.strength
+                    - _word_slice_penalty(e.frame_idx)
+                    - 0.24 * (abs(e.frame_idx - (cur + tgt_f)) / float(max_f - min_f + 1))
+                ),
             )
             nxt = best.frame_idx
         else:
@@ -251,9 +267,10 @@ def build_beat_locked_timeline(
         seg_act = act_50hz[a0:a1]
         voc_ratio = float(np.mean(seg_act >= 0.07)) if len(seg_act) else 0.0
 
-        shot_words = [w for w in words if w.end_sec > s0 + 0.04 and w.start_sec < s1 - 0.04]
+        shot_words = [w for w in words if w.end_sec > s0 + 0.02 and w.start_sec < s1 - 0.02]
         lyric_line = " ".join(w.word for w in shot_words).strip()
-        has_vocals = bool(voc_ratio >= 0.24 and len(shot_words) >= 2)
+        peak_act = float(np.max(seg_act)) if len(seg_act) else 0.0
+        has_vocals = bool(voc_ratio >= 0.14 or len(shot_words) >= 1 or peak_act >= 0.22)
         frac = idx / float(max(1, n_cuts))
         in_hook = (0.22 <= frac <= 0.36) or (0.54 <= frac <= 0.68) or (0.78 <= frac <= 0.88)
 
@@ -264,10 +281,12 @@ def build_beat_locked_timeline(
             w_kind = "vocal_performance"
             consec_vocal += 1
         else:
-            # CHAMUCO hit-video pacing: never stack >2 talking-head cuts back-to-back; weave artist_action & cinema_action!
+            # CHAMUCO dynamic pacing WITHOUT cutting away from active vocals:
+            # alternate close/medium vocal performance with wide moving `artist_action` (which STILL lip-syncs active words!),
+            # reserving non-artist `cinema_action` strictly for instrumental openings and breath breaks (`not has_vocals`)!
             max_consec = 2 if in_hook else 1
             if consec_vocal >= max_consec:
-                w_kind = "artist_action" if (idx % 2 == 1) else "cinema_action"
+                w_kind = "artist_action"
                 consec_vocal = 0
             else:
                 w_kind = "vocal_performance"
@@ -307,7 +326,7 @@ def build_beat_locked_timeline(
 
     looks = artist.wardrobe_looks or []
     co_looks = (co_artist.wardrobe_looks if co_artist else None) or []
-    framings_cycle = [FramingStyle.WAIST_UP, FramingStyle.THREE_QUARTER, FramingStyle.WAIST_UP, FramingStyle.CHEST_UP]
+    framings_cycle = [FramingStyle.WAIST_UP, FramingStyle.THREE_QUARTER, FramingStyle.WAIST_UP, FramingStyle.THREE_QUARTER]
 
     eff_choreo = infer_choreography_preset_for_genre(
         genre or artist.genre,

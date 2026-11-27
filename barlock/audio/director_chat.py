@@ -25,6 +25,7 @@ from barlock.synthesis.choreography import CHOREOGRAPHY_PRESETS, infer_choreogra
 
 FILM_LOOK_LABELS: Dict[str, str] = {
     "kodak_35mm": "35mm Kodak Vision3 Cinema Grain",
+    "gta6_vice": "GTA 6 Vice-City Stylized Luxury Cinema",
     "vintage_16mm": "16mm Warm Vintage Film",
     "golden_hour": "Sunlit Golden Hour Natural",
     "neon_noir": "High-Contrast Midnight Neon",
@@ -40,6 +41,8 @@ def _sanitize_plain_english(txt: str) -> str:
 
 def _infer_film_look(blob: str, current: str = "kodak_35mm") -> str:
     low = blob.lower()
+    if any(k in low for k in ("gta6", "gta 6", "gta-style", "gta style", "vice city", "leonida", "rockstar")):
+        return "gta6_vice"
     if any(k in low for k in ("16mm", "vintage", "70s", "retro film", "indie film", "grainy warm")):
         return "vintage_16mm"
     if any(k in low for k in ("90s vhs", "camcorder", "vhs", "skate tape", "lo-fi tape")):

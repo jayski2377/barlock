@@ -95,7 +95,7 @@ PRICING_TIERS: Dict[str, Dict[str, object]] = {
 
 JOBS_STATE: Dict[str, Dict[str, object]] = {}
 
-app = FastAPI(title="BarLock Studio & Cloud API", version="0.5.0")
+app = FastAPI(title="BarLock Studio & Cloud API", version="0.6.0")
 if (WEB_ROOT / "assets").exists():
     app.mount("/web-assets", StaticFiles(directory=str(WEB_ROOT / "assets")), name="web-assets")
 
@@ -295,6 +295,15 @@ def _build_checkout_link(tier: str, customer_email: str = "", project_id: str = 
 
 
 def _forward_crm_lead(lead: LeadPayload) -> Dict[str, object]:
+    norm_em = _clean_text(lead.email).lower()
+    if (
+        os.environ.get("BARLOCK_DISABLE_CRM", "0") == "1"
+        or norm_em.endswith(("@example.com", "@example.org", "@example.net", "@test.local"))
+        or "cs_live_test_" in (lead.notes or "")
+        or "cs_test_" in (lead.notes or "")
+    ):
+        return {"ok": True, "skipped_test_lead": True}
+
     msg_parts = [f"[BarLock SaaS Tier: {lead.tier_interest}]"]
     if lead.artist_or_label:
         msg_parts.append(f"Artist/Links: {_clean_text(lead.artist_or_label)}")
@@ -331,7 +340,7 @@ def health() -> dict:
     return {
         "ok": True,
         "product": "BarLock Open-Source Music Video Studio",
-        "version": "0.5.0",
+        "version": "0.6.0",
         "license": "Apache-2.0",
         "canonical_url": f"https://{CANONICAL_HOST}/" if CANONICAL_HOST else "http://127.0.0.1:8795/",
         "stripe_live_checkout_ready": True,
@@ -540,7 +549,7 @@ def _dispatch_vertex_serverless_gpu(
     creds.refresh(google.auth.transport.requests.Request())
     token = creds.token
 
-    lora_steps = "0" if is_hook_preview else "180"
+    lora_steps = "0" if is_hook_preview else "420"
     job_body = {
         "displayName": f"barlock-{project_id[:28]}-{job_id[:6]}",
         "jobSpec": {

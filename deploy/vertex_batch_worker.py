@@ -274,17 +274,17 @@ def main() -> None:
         lora_local.parent.mkdir(parents=True, exist_ok=True)
         lora_blob.download_to_filename(str(lora_local))
         manifest.artist.flux_lora_safetensors = str(lora_local)
-    elif args.mode == "lora-and-test" and args.lora_steps > 0:
+    elif args.mode in ("lora-and-test", "keyframes-only") and args.lora_steps > 0:
         update_gcs_job_status(bucket, args.job_id, progress=75, stage="Training FLUX.1-schnell Artist Character Model on Cloud GPU")
         download_prefix(bucket, f"{prefix}/lora_dataset", work / "lora_dataset")
         if (work / "lora_dataset" / "images").exists() and list((work / "lora_dataset" / "images").glob("*.jpg")):
-            print(f"[LoRA] Training FLUX.1-schnell Character LoRA ({args.lora_steps} steps)...", flush=True)
+            print(f"[LoRA] Training FLUX.1-schnell Character LoRA ({max(args.lora_steps, 420)} steps, rank=32)...", flush=True)
             train_flux_schnell_character_lora(
                 dataset_dir=str(work / "lora_dataset"),
                 output_safetensors_path=str(lora_local),
                 model_id_or_path="unsloth/FLUX.1-schnell",
-                steps=args.lora_steps,
-                rank=16,
+                steps=max(args.lora_steps, 420),
+                rank=32,
             )
             upload_file(bucket, lora_local, f"{prefix}/{lora_rel}")
             manifest.artist.flux_lora_safetensors = str(lora_local)
@@ -312,8 +312,11 @@ def main() -> None:
                         artist=manifest.artist,
                         inspector=inspector,
                         model_id_or_path="unsloth/FLUX.1-schnell",
-                        max_seeds=6,
+                        max_seeds=8,
                         co_artist=manifest.co_artist,
+                        film_look=manifest.film_look,
+                        allow_head_paste=False,
+                        inference_steps=8,
                     )
                 kf_local = kf_dir / f"{s.shot_id}.jpg"
                 t_kf = time.time()
@@ -361,9 +364,10 @@ def main() -> None:
     synth = LocalGPUSynthWorker(
         weights_root=str(weights_root),
         wan_repo=args.wan_repo,
-        use_lightx2v_4step=True,
-        enable_neural_upscale=True,
-        sampling_steps_s2v=12,
+        use_lightx2v_4step=False,
+        enable_neural_upscale=False,
+        sampling_steps_s2v=20,
+        film_look=manifest.film_look,
     )
     orch = SelfHealingRenderOrchestrator(
         artist=manifest.artist,

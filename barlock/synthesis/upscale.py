@@ -74,13 +74,18 @@ class NeuralVideoUpscaler:
         xs = list(range(0, max(1, w - self.tile_size), stride)) + [max(0, w - self.tile_size)]
         for y0 in sorted(set(ys)):
             y1 = min(h, y0 + self.tile_size)
+            ph = (y1 - y0) * scale
+            wy = torch.hann_window(ph + 2, periodic=False, dtype=img_chw_fp16.dtype, device=img_chw_fp16.device)[1:-1]
             for x0 in sorted(set(xs)):
                 x1 = min(w, x0 + self.tile_size)
+                pw = (x1 - x0) * scale
+                wx = torch.hann_window(pw + 2, periodic=False, dtype=img_chw_fp16.dtype, device=img_chw_fp16.device)[1:-1]
+                w2d = (wy[:, None] * wx[None, :]).clamp_(min=1e-3)[None, None, :, :]
                 patch = img_chw_fp16[:, :, y0:y1, x0:x1]
                 sr_patch = self._model(patch)
-                out[:, :, y0 * scale : y1 * scale, x0 * scale : x1 * scale] += sr_patch
-                weight[:, :, y0 * scale : y1 * scale, x0 * scale : x1 * scale] += 1.0
-        return out / torch.clamp(weight, min=1.0)
+                out[:, :, y0 * scale : y1 * scale, x0 * scale : x1 * scale] += sr_patch * w2d
+                weight[:, :, y0 * scale : y1 * scale, x0 * scale : x1 * scale] += w2d
+        return out / torch.clamp(weight, min=1e-3)
 
     def upscale_video_to_1080p(
         self,

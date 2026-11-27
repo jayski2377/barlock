@@ -31,7 +31,7 @@ LYRIC_CINEMA_WORLDS: List[Dict[str, object]] = [
         "keywords": {"whip", "car", "coupe", "drive", "lane", "speed", "dash", "wheel", "foreign", "benz", "rari", "lambo", "street", "road"},
         "title": "Midnight Ocean Causeway Run",
         "vocal_env": "leaning beside a matte-black widebody coupe parked on a rain-slick coastal causeway bridge with warm sodium streetlamp light from camera right and bay reflections behind",
-        "action_env": "low asphalt pursuit tracking shot of a matte-black widebody coupe roaring across a coastal causeway at midnight with wet tire spray",
+        "action_env": "low rear three-quarter chase tracking shot following behind a matte-black widebody coupe with glowing red taillights roaring forward away from the camera across a wet coastal causeway toward the midnight skyline",
     },
     {
         "keywords": {"boat", "yacht", "water", "ocean", "sea", "wave", "port", "harbor", "dock", "island", "coast", "bay"},

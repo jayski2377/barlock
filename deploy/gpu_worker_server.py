@@ -47,8 +47,9 @@ def get_worker() -> LocalGPUSynthWorker:
         _worker = LocalGPUSynthWorker(
             weights_root=WEIGHTS_ROOT,
             wan_repo=WAN_REPO,
-            use_lightx2v_4step=True,
-            enable_neural_upscale=True,
+            use_lightx2v_4step=False,
+            enable_neural_upscale=False,
+            sampling_steps_s2v=20,
         )
     return _worker
 

@@ -287,12 +287,7 @@ def _transcribe_words_cloud_or_onset_fallback(dry_vocal_path: str) -> List[WordS
         except Exception:
             pass
 
-    y, sr = librosa.load(dry_vocal_path, sr=16000, mono=True)
-    onsets = librosa.onset.onset_detect(y=y, sr=sr, units="time", backtrack=True)
-    dur_total = len(y) / float(sr)
-    words_fb: List[WordSpan] = []
-    for idx, t0 in enumerate(onsets):
-        t1 = min(dur_total, float(onsets[idx + 1]) if idx + 1 < len(onsets) else float(t0) + 0.35)
-        if t1 - float(t0) >= 0.08:
-            words_fb.append(WordSpan(word="vocal", start_sec=round(float(t0), 3), end_sec=round(min(float(t0) + 0.45, t1), 3)))
-    return words_fb
+    raise RuntimeError(
+        "Vocal word transcription failed: install `faster-whisper` or set `GOOGLE_CLOUD_PROJECT` / `GEMINI_API_KEY` "
+        "for Gemini audio transcription (zero fake dummy-word onset fallbacks allowed)."
+    )

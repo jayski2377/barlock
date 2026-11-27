@@ -8,6 +8,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+os.environ.setdefault("BARLOCK_DISABLE_CRM", "1")
+
 import cv2
 import numpy as np
 import soundfile as sf
@@ -377,8 +379,15 @@ class TestBarLockPipeline(unittest.TestCase):
         if gm03_mp4.exists() and dry_voc.exists():
             insp = ClipQualityInspector(m.artist, min_face_sim=0.65, min_beard_score=0.72, min_lip_corr=0.14)
             qa = insp.inspect_clip(m.shots[2], str(gm03_mp4), str(dry_voc))
-            self.assertTrue(qa.passed, f"Expected gm_03.mp4 to pass 3-Gate QA: {qa}")
+            # Verify biometric face, chinstrap beard, and lip sync pass while strict motion gate flags legacy static body (`motion < 0.10`)
+            self.assertGreaterEqual(qa.face_min_similarity, 0.68)
             self.assertGreaterEqual(qa.beard_continuity_score, 0.90)
+            self.assertGreaterEqual(qa.lip_vocal_correlation, 0.25)
+            if qa.scene_motion_score < 0.10:
+                self.assertFalse(qa.passed)
+                self.assertTrue(any("too static" in r for r in qa.failure_reasons))
+            else:
+                self.assertTrue(qa.passed)
 
     def test_dance_choreography_tempo_align_and_timeline(self) -> None:
         """Verify full-body dance choreography preset inference, BPM-locked pose driver slicing, and beat sync scoring."""
@@ -542,8 +551,9 @@ class TestBarLockPipeline(unittest.TestCase):
 
         client = TestClient(app)
         h = client.get("/v1/health").json()
-        self.assertEqual(h["version"], "0.5.0")
+        self.assertEqual(h["version"], "0.6.0")
         self.assertTrue(h["duet_multitalk_ready"])
+        self.assertIn("gta6_vice", h["film_looks"])
         self.assertIn("afrobeats_footwork", h["choreography_presets"])
         self.assertIn("vip_cast_and_party", h["cast_modes"])
         self.assertIn("rap_point_handheld", h["motion_library_styles"])
@@ -560,8 +570,22 @@ class TestBarLockPipeline(unittest.TestCase):
         )
 
         expected_files = {v["file"] for v in PERFORMANCE_MOTION_STYLES.values()} | set(CHOREO_TO_MOTION_FILE.values())
+        import json as _json_m
+
         for fn in expected_files:
-            self.assertTrue((ASSETS_MOTION_DIR / fn).exists(), f"Missing bundled real-human motion JSON: {fn}")
+            mp = ASSETS_MOTION_DIR / fn
+            self.assertTrue(mp.exists(), f"Missing bundled real-human motion JSON: {fn}")
+            seq = _json_m.loads(mp.read_text(encoding="utf-8"))
+            b = np.asarray(seq["body"], dtype=np.float32)
+            rh = np.asarray(seq["rhand"], dtype=np.float32)
+            lh = np.asarray(seq["lhand"], dtype=np.float32)
+            # Anti-cheat gate: wrists must sit inside frame (< 0.90) with real finger visibility (>= 0.85) and active movement (>= 0.15)
+            self.assertLessEqual(float(np.median(b[:, 4, 1])), 0.90, f"{fn} right wrist median off-screen")
+            self.assertLessEqual(float(np.median(b[:, 7, 1])), 0.90, f"{fn} left wrist median off-screen")
+            self.assertGreaterEqual(float(np.mean(rh[:, :, 2] >= 0.22)), 0.85, f"{fn} right hand finger visibility too low")
+            self.assertGreaterEqual(float(np.mean(lh[:, :, 2] >= 0.22)), 0.85, f"{fn} left hand finger visibility too low")
+            max_ptp = max(float(np.hypot(*np.ptp(b[:, 4, :2], axis=0))), float(np.hypot(*np.ptp(b[:, 7, :2], axis=0))))
+            self.assertGreaterEqual(max_ptp, 0.15, f"{fn} wrist motion range too static ({max_ptp:.3f})")
 
         rapper = ArtistProfile(
             artist_id="ant",
@@ -661,8 +685,33 @@ class TestBarLockPipeline(unittest.TestCase):
                     run_voc = 0
 
         fx = beat_reactive_fx_filter(rap_shot, [BeatEvent(time_sec=1.0, frame_idx=25, strength=1.0, kind="downbeat")], "Hip-Hop")
-        self.assertIn("crop=1920:1080", fx)
+        self.assertIn("scale=1920:1080:flags=lanczos", fx)
+        self.assertNotIn("sin(", fx, "Whole-pixel integer crop sine wobble must be banned")
         self.assertIn("brightness=", fx)
+
+        # Verify anti-cheat invariants: forward vehicle physics, zero head-paste default, GTA 6 Vice look, zero B-roll over active vocals
+        from barlock.synthesis.keyframes import OpenSourceKeyframeGenerator, enforce_forward_vehicle_physics
+
+        fixed_car = enforce_forward_vehicle_physics(
+            "A matte-black widebody Challenger Hellcat with twin white front headlights roaring toward a glittering skyline"
+        )
+        self.assertIn("advancing forward toward and past", fixed_car)
+        self.assertNotIn("toward a glittering skyline", fixed_car)
+
+        insp_dummy = ClipQualityInspector(rapper)
+        kf_dummy = OpenSourceKeyframeGenerator(rapper, insp_dummy, film_look="gta6_vice")
+        self.assertFalse(kf_dummy.allow_head_paste, "2D studio head-cutout paste must be disabled by default")
+        self.assertGreaterEqual(kf_dummy.inference_steps, 8)
+        gta_grade = film_look_grade_filter("gta6_vice")
+        self.assertIn("saturation=1.14", gta_grade)
+
+        gta_chat = chat_with_creative_director(
+            message="Give Cash Money a clean GTA 6 Vice City luxury look",
+            stage_name="@NT",
+            song_title="Cash Money",
+            allow_llm=False,
+        )
+        self.assertEqual(gta_chat["treatment"]["film_look"], "gta6_vice")
 
     def test_fresh_process_import_order_has_zero_cycles(self) -> None:
         """Verify fresh Python processes can import qa.inspector, synthesis, audio, and server in any order."""

@@ -326,7 +326,7 @@ def load_builtin_motion_sequence(style_or_choreo: str) -> Optional[Dict[str, obj
 
 def _infer_keyframe_anchor(keyframe_bgr: np.ndarray, full_body: bool = False) -> Tuple[Optional[Dict[str, np.ndarray]], float, float, float]:
     """Detect `(kf_pose, neck_x, neck_y, shoulder_span)` in `keyframe_bgr` via DWPose ONNX with YuNet fallback."""
-    pose = extract_frame_aapose(keyframe_bgr, subject_center_x=0.50, full_body_crop=full_body, allow_download=False)
+    pose = extract_frame_aapose(keyframe_bgr, subject_center_x=0.50, full_body_crop=full_body, allow_download=True)
     if pose is not None:
         b = pose["body"]
         if b[1, 2] > 0.22 and b[2, 2] > 0.20 and b[5, 2] > 0.20:
@@ -479,7 +479,8 @@ def render_retargeted_wan_pose_mp4(
     scale = float(np.clip(tgt_span / max(0.06, src_span), 0.52, 1.85))
 
     speed = compute_octave_aware_tempo_ratio(song_bpm, seq_bpm)
-    total_out_frames = max(48, int(math.ceil((duration_sec + 0.25) * target_fps / 4.0)) * 4)
+    raw_needed = int(math.ceil(duration_sec * target_fps / 4.0)) * 4
+    total_out_frames = min(80, max(48, raw_needed)) if duration_sec <= 4.95 else max(48, raw_needed)
     n_src = len(b_src)
     phase_offset = (shot_index * 19) % max(1, n_src)
 
@@ -490,6 +491,11 @@ def render_retargeted_wan_pose_mp4(
         t_sec = (f_out / float(target_fps)) * speed
         pos = int(round(phase_offset + t_sec * src_fps)) % cycle_len
         return pos if pos < n_src else (cycle_len - pos)
+
+    si_0 = _sample_idx(0)
+    b_ref0 = b_src[si_0].copy()
+    lh_ref0 = lh_src[si_0].copy()
+    rh_ref0 = rh_src[si_0].copy()
 
     Path(out_mp4).parent.mkdir(parents=True, exist_ok=True)
     ff = imageio_ffmpeg.get_ffmpeg_exe()
@@ -533,31 +539,45 @@ def render_retargeted_wan_pose_mp4(
         lh_cur = lh_src[si].copy()
         rh_cur = rh_src[si].copy()
 
-        # Retarget relative to source median neck -> target keyframe neck & shoulder span
-        for arr in (b_cur, lh_cur, rh_cur):
-            arr[:, 0] = tgt_nx + (arr[:, 0] - src_nx) * scale
-            arr[:, 1] = tgt_ny + (arr[:, 1] - src_ny) * scale
+        if kf_pose is not None:
+            k_b = kf_pose["body"]
+            k_lh = kf_pose["lhand"]
+            k_rh = kf_pose["rhand"]
+            for j in range(len(b_cur)):
+                if k_b[j, 2] > 0.22 and 0.03 <= k_b[j, 0] <= 0.97 and 0.03 <= k_b[j, 1] <= 0.95:
+                    dx = (b_src[si, j, 0] - b_ref0[j, 0]) * scale
+                    dy = (b_src[si, j, 1] - b_ref0[j, 1]) * scale
+                    b_cur[j, 0] = float(np.clip(k_b[j, 0] + dx, 0.05, 0.95))
+                    b_cur[j, 1] = float(np.clip(k_b[j, 1] + dy, 0.05, 0.92))
+                    b_cur[j, 2] = max(float(k_b[j, 2]), float(b_src[si, j, 2]), 0.65)
+                else:
+                    b_cur[j, 0] = float(np.clip(tgt_nx + (b_src[si, j, 0] - src_nx) * scale, 0.05, 0.95))
+                    b_cur[j, 1] = float(np.clip(tgt_ny + (b_src[si, j, 1] - src_ny) * scale, 0.05, 0.90))
 
-        # Prevent hands from crossing directly over the mouth/sunglasses center on vocal shots (`|hx - nx| < 0.07` & `hy < ny`)
-        if not full_body:
-            for w_idx, hand_arr in ((4, rh_cur), (7, lh_cur)):
-                wx, wy = b_cur[w_idx, 0], b_cur[w_idx, 1]
-                face_y = tgt_ny - 0.10 * scale
-                if wy < tgt_ny - 0.02 and abs(wx - tgt_nx) < 0.11:
-                    push_dir = -1.0 if w_idx == 4 else 1.0
-                    dx = (tgt_nx + push_dir * 0.13) - wx
-                    dy = max(0.0, (face_y + 0.08) - wy)
-                    b_cur[w_idx, 0] += dx
-                    b_cur[w_idx, 1] += dy
-                    hand_arr[:, 0] += dx
-                    hand_arr[:, 1] += dy
-
-        # Smooth 5-frame onset ramp from the exact `keyframe_jpg` pose on Frame 0 (`init_first_frame=True` zero-seam!)
-        if kf_pose is not None and f_i < 5:
-            alpha = f_i / 5.0
-            for arr, k_arr in ((b_cur, kf_pose["body"]), (lh_cur, kf_pose["lhand"]), (rh_cur, kf_pose["rhand"])):
-                both_valid = (arr[:, 2] > 0.20) & (k_arr[:, 2] > 0.20)
-                arr[both_valid, :2] = (1.0 - alpha) * k_arr[both_valid, :2] + alpha * arr[both_valid, :2]
+            # Anchor 21-finger hands directly to the retargeted wrist + finger delta so fingers articulate cleanly in-frame
+            for w_idx, h_cur, h_src_f, h_ref_f, k_h in (
+                (4, rh_cur, rh_src[si], rh_ref0, k_rh),
+                (7, lh_cur, lh_src[si], lh_ref0, k_lh),
+            ):
+                wx, wy = float(b_cur[w_idx, 0]), float(b_cur[w_idx, 1])
+                if float(np.mean(k_h[:, 2] > 0.22)) >= 0.50:
+                    w_dx = wx - float(k_b[w_idx, 0])
+                    w_dy = wy - float(k_b[w_idx, 1])
+                    f_dx = (h_src_f[:, 0] - h_ref_f[:, 0]) * scale * 0.65
+                    f_dy = (h_src_f[:, 1] - h_ref_f[:, 1]) * scale * 0.65
+                    h_cur[:, 0] = np.clip(k_h[:, 0] + w_dx + f_dx, 0.04, 0.96)
+                    h_cur[:, 1] = np.clip(k_h[:, 1] + w_dy + f_dy, 0.04, 0.93)
+                    h_cur[:, 2] = np.maximum(k_h[:, 2], 0.60)
+                else:
+                    rel_x = (h_src_f[:, 0] - b_src[si, w_idx, 0]) * scale
+                    rel_y = (h_src_f[:, 1] - b_src[si, w_idx, 1]) * scale
+                    h_cur[:, 0] = np.clip(wx + rel_x, 0.04, 0.96)
+                    h_cur[:, 1] = np.clip(wy + rel_y, 0.04, 0.93)
+        else:
+            # Fallback when keyframe has no detected skeleton (e.g. synthetic test frame): keep all limbs inside [0.05..0.90]
+            for arr in (b_cur, lh_cur, rh_cur):
+                arr[:, 0] = np.clip(tgt_nx + (arr[:, 0] - src_nx) * scale, 0.05, 0.95)
+                arr[:, 1] = np.clip(tgt_ny + (arr[:, 1] - src_ny) * scale, 0.05, 0.90)
 
         frame_bgr = draw_wan_aapose_frame(
             height=height,

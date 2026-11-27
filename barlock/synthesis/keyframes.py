@@ -29,13 +29,52 @@ from barlock.synthesis.duet import harmonize_duet_subjects_onto_bg
 _SEG_MODEL = None
 
 ACTION_POSE_CLAUSES: Dict[str, str] = {
-    "rap_point_handheld": "leaning dynamically toward a handheld 35mm lens with one hand raised gesturing on the beat and shoulders angled",
-    "rap_mic_crowd": "gripping a vintage stage microphone in one hand and gesturing with the other hand in live concert energy",
-    "rap_chain_bounce": "in an athletic three-quarter stance with one hand near collar jewelry and expressive mid-bar energy",
-    "rap_arms_wide": "in a commanding low-angle hero stance with arms open wide on the chorus hook",
-    "rap_profile_turn": "captured mid-turn from three-quarter profile toward the camera lens with natural shoulder motion",
-    "vocal_expressive_sway": "singing expressively into the scene light with natural torso poise and one hand raised gently at chest height",
+    "rap_point_handheld": "in a dynamic three-quarter stance with full torso, both elbows, and expressive gesturing hands clearly inside the frame",
+    "rap_mic_crowd": "gripping a vintage stage microphone at chest height with both elbows and forearms inside the frame in live concert energy",
+    "rap_chain_bounce": "in an athletic three-quarter stance with elbows inside the frame, one hand near gold collar chains, and expressive mid-bar energy",
+    "rap_arms_wide": "in a commanding low-angle hero stance with both arms and hands open wide inside the frame on the chorus hook",
+    "rap_profile_turn": "captured mid-turn from three-quarter profile toward the camera lens with natural shoulder and forearm motion inside the frame",
+    "vocal_expressive_sway": "singing expressively into the scene light with natural torso poise and one hand raised gently at chest height with elbows in frame",
 }
+
+
+def enforce_forward_vehicle_physics(prompt: str) -> str:
+    """Prevent front-facing headlights from moving backward toward a background skyline (reverse-driving cars)."""
+    low = (prompt or "").lower()
+    has_vehicle = any(w in low for w in ("car", "coupe", "hellcat", "challenger", "suv", "g-wagon", "truck", "convertible", "lambo", "ferrari"))
+    if not has_vehicle:
+        return prompt
+    if "front" in low and "headlight" in low and "toward" in low and "skyline" in low:
+        return (
+            prompt.replace("toward a glittering skyline", "advancing forward toward and past the backward-tracking camera lens while palm silhouettes and skyline lights streak backward behind")
+            .replace("toward Vice City skyline", "advancing forward toward and past the backward-tracking camera lens while palm silhouettes and neon streetlamps streak backward behind")
+        )
+    if "taillight" not in low and "toward the lens" not in low and "toward and past" not in low and "parked" not in low and "beside" not in low:
+        return f"{prompt.rstrip('. ')}, rear three-quarter pursuit view with glowing red taillights driving forward away from the camera."
+    return prompt
+
+
+def _score_in_frame_arms(bgr: np.ndarray) -> float:
+    """Return `[0.0 .. 0.30]` bonus when shoulders, elbows, and wrists sit cleanly inside the frame (never cropped/frozen)."""
+    try:
+        from barlock.synthesis.motion_library import extract_frame_aapose
+
+        pose = extract_frame_aapose(bgr, subject_center_x=0.50, full_body_crop=False, allow_download=False)
+        if pose is None:
+            return 0.08
+        b = pose["body"]
+        # R_elbow=3, R_wrist=4, L_elbow=6, L_wrist=7 (0-based in 20x3 AAPose)
+        good_arms = 0
+        for el_i, wr_i in ((3, 4), (6, 7)):
+            el_ok = b[el_i, 2] > 0.22 and (0.05 < b[el_i, 0] < 0.95) and (0.12 < b[el_i, 1] < 0.94)
+            wr_ok = b[wr_i, 2] > 0.22 and (0.05 < b[wr_i, 0] < 0.95) and (0.12 < b[wr_i, 1] < 0.93)
+            if el_ok and wr_ok:
+                good_arms += 1
+            elif el_ok:
+                good_arms += 0.5
+        return round(min(0.30, good_arms * 0.15), 4)
+    except Exception:
+        return 0.08
 
 
 def _segment_person_alpha(subject_bgr: np.ndarray) -> np.ndarray:
@@ -185,8 +224,11 @@ class OpenSourceKeyframeGenerator:
         model_id_or_path: str = "unsloth/FLUX.1-schnell",
         gen_width: int = 1360,
         gen_height: int = 768,
-        max_seeds: int = 4,
+        max_seeds: int = 8,
         co_artist: Optional[ArtistProfile] = None,
+        film_look: str = "kodak_35mm",
+        allow_head_paste: bool = False,
+        inference_steps: int = 8,
     ):
         self.artist = artist
         self.co_artist = co_artist
@@ -195,6 +237,9 @@ class OpenSourceKeyframeGenerator:
         self.gen_width = gen_width
         self.gen_height = gen_height
         self.max_seeds = max_seeds
+        self.film_look = film_look
+        self.allow_head_paste = allow_head_paste
+        self.inference_steps = inference_steps
         self._t2i_pipe = None
         self._i2i_pipe = None
 
@@ -261,6 +306,13 @@ class OpenSourceKeyframeGenerator:
     def _build_full_scene_prompt(self, shot: ShotSpec, active_prof: ArtistProfile, time_tone: str) -> str:
         wardrobe_desc = self._describe_artist_wardrobe(active_prof, shot.look_id)
         facial_clause = f"with {active_prof.facial_hair_notes}, " if active_prof.facial_hair_notes else ""
+        is_gta = (self.film_look or "").lower().strip() == "gta6_vice"
+        finish_tail = (
+            "stylized Rockstar GTA 6 Vice-City Leonida next-gen RAGE engine cinematic look, crisp sculptural skin and beard detail, "
+            "saturated coral, amber, and magenta neon rim light, sharp automotive and gold jewelry reflections, zero text or signs."
+            if is_gta
+            else "natural dry skin texture, directional cinema key and rim lighting, subtle 35mm film grain, zero text or signs."
+        )
 
         if shot.kind == ShotKind.DUET_PERFORMANCE and self.co_artist is not None:
             lead_w = self._describe_artist_wardrobe(self.artist, shot.look_id)
@@ -268,7 +320,7 @@ class OpenSourceKeyframeGenerator:
             return (
                 f"35mm anamorphic widescreen {time_tone} two-shot of two vocalists performing side by side: "
                 f"on the left {self.artist.trigger_token} {lead_w}, and on the right {self.co_artist.trigger_token} {co_w}, "
-                f"{shot.environment_prompt}, directional cinema lighting, natural skin texture, subtle 35mm film grain, zero text or signs."
+                f"{shot.environment_prompt}, {finish_tail}"
             )
 
         if shot.kind == ShotKind.DANCE_CHOREOGRAPHY:
@@ -276,21 +328,21 @@ class OpenSourceKeyframeGenerator:
             return (
                 f"Wide 24mm full-body head-to-shoe {time_tone} of {active_prof.trigger_token}, "
                 f"{wardrobe_desc}, {facial_clause}standing full length with both legs and shoes clearly visible on the floor, "
-                f"{preset_cfg['motion']}, {shot.environment_prompt}, directional cinema lighting, subtle 35mm film grain, zero text or signs."
+                f"{preset_cfg['motion']}, {shot.environment_prompt}, {finish_tail}"
             )
 
         if shot.kind == ShotKind.ARTIST_ACTION:
             return (
-                f"35mm anamorphic medium-wide {time_tone} of {active_prof.trigger_token}, "
-                f"{wardrobe_desc}, {facial_clause}natural skin pores, {shot.camera_motion}, "
-                f"{shot.environment_prompt}, directional cinema key and rim lighting, subtle 35mm film grain, zero text or signs."
+                f"35mm anamorphic knees-up medium-wide {time_tone} of {active_prof.trigger_token}, "
+                f"{wardrobe_desc}, {facial_clause}both elbows and hands visible inside frame, {shot.camera_motion}, "
+                f"{shot.environment_prompt}, {finish_tail}"
             )
 
         framing_map = {
             FramingStyle.FULL_BODY: "Wide 28mm full-body framing showing head to shoes",
-            FramingStyle.WAIST_UP: "Dynamic 35mm waist-up medium-wide cinema framing with full headwear crown, torso, and hands visible",
-            FramingStyle.THREE_QUARTER: "Dynamic 35mm knees-up three-quarter hero cinema framing with active upper body and hands visible",
-            FramingStyle.CHEST_UP: "Expressive 40mm cinema performance framing with headwear crown and shoulders visible",
+            FramingStyle.WAIST_UP: "Dynamic 35mm waist-up medium-wide cinema framing with full headwear crown, torso, both elbows, and hands inside frame",
+            FramingStyle.THREE_QUARTER: "Dynamic 35mm knees-up three-quarter hero cinema framing with active upper body, elbows, and hands inside frame",
+            FramingStyle.CHEST_UP: "Dynamic 35mm waist-up cinema performance framing with headwear crown, shoulders, elbows, and hands inside frame",
         }
         framing_lead = framing_map.get(shot.framing, framing_map[FramingStyle.WAIST_UP])
         pose_clause = ACTION_POSE_CLAUSES.get(
@@ -300,7 +352,7 @@ class OpenSourceKeyframeGenerator:
         return (
             f"{framing_lead}, {time_tone} of {active_prof.trigger_token}, "
             f"{wardrobe_desc}, {facial_clause}{pose_clause}, {shot.environment_prompt}, "
-            f"natural dry skin texture, directional cinema key and rim lighting, subtle 35mm film grain, zero text or signs."
+            f"{finish_tail}"
         )
 
     def generate_verified_keyframe(self, shot: ShotSpec, out_jpg_path: str, base_seed: int = 4100) -> Dict[str, object]:
@@ -313,23 +365,30 @@ class OpenSourceKeyframeGenerator:
         out_p.parent.mkdir(parents=True, exist_ok=True)
 
         env_low = (shot.environment_prompt or "").lower()
+        is_gta = (self.film_look or "").lower().strip() == "gta6_vice"
         is_daylight = any(
             w in env_low
             for w in ("sunlit", "daylight", "golden hour", "morning", "afternoon", "sunny", "beach", "ranch", "meadow", "desert", "white cyclorama")
         )
-        time_tone = "live-action natural daylight cinema photography" if is_daylight else "live-action cinema photography"
+        if is_gta:
+            time_tone = "GTA 6 Vice-City stylized luxury crime-drama cinema frame"
+        else:
+            time_tone = "live-action natural daylight cinema photography" if is_daylight else "live-action cinema photography"
 
         if shot.kind == ShotKind.CINEMA_ACTION:
-            prompt = (
-                f"35mm anamorphic cinema film still, {time_tone}, {shot.camera_motion}. "
-                f"{shot.environment_prompt}. Directional key and rim light, natural lens bokeh, subtle 35mm film grain, zero text or watermarks."
+            safe_env = enforce_forward_vehicle_physics(shot.environment_prompt)
+            gta_tail = (
+                "Stylized Rockstar GTA 6 Leonida next-gen RAGE engine cinema visual, crisp custom vehicle bodywork, rich neon and sunset reflections, zero text or watermarks."
+                if is_gta
+                else "Directional key and rim light, natural lens bokeh, subtle 35mm film grain, zero text or watermarks."
             )
+            prompt = f"35mm anamorphic cinema wide shot, {time_tone}, {shot.camera_motion}. {safe_env}. {gta_tail}"
             gen = torch.Generator("cpu").manual_seed(base_seed + shot.position * 17)
             pil_out = self._t2i_pipe(
                 prompt=prompt,
                 width=self.gen_width,
                 height=self.gen_height,
-                num_inference_steps=4,
+                num_inference_steps=self.inference_steps,
                 guidance_scale=0.0,
                 max_sequence_length=256,
                 generator=gen,
@@ -395,12 +454,12 @@ class OpenSourceKeyframeGenerator:
                 cand_bgr = np.clip(sh3 * comp_bgr.astype(np.float32) + (1.0 - sh3) * i2i_bgr.astype(np.float32), 0, 255).astype(np.uint8)
                 mode = "flux_duet_two_shot"
             else:
-                # Primary Path: Native Full-Scene Action Pose (`FLUX.1-schnell` + Character LoRA) with real body, hands, props, and cast!
+                # Primary Path: 100% Native 3D Full-Scene Action Pose (`FLUX` + Character LoRA) — ZERO 2D head-cutout pasting!
                 t2i_pil = self._t2i_pipe(
                     prompt=subj_prompt,
                     width=self.gen_width,
                     height=self.gen_height,
-                    num_inference_steps=4,
+                    num_inference_steps=self.inference_steps,
                     guidance_scale=0.0,
                     max_sequence_length=256,
                     joint_attention_kwargs=lora_kw,
@@ -409,16 +468,14 @@ class OpenSourceKeyframeGenerator:
                 cand_bgr = cv2.cvtColor(np.asarray(t2i_pil), cv2.COLOR_RGB2BGR)
                 mode = "flux_lora_full_scene"
 
-                # Check native full-scene biometric match first; if untrained LoRA or wide shot needs head-lock refinement,
-                # pose-align ONLY the inner face oval while preserving 100% of the generated cap, body, hands, legs, and cast!
                 raw_gate = self.inspector.inspect_keyframe_bgr(
                     cand_bgr,
                     min_face_sim=req_face_gate,
                     min_beard_score=req_beard_gate,
                     target_artist="feature" if is_feature else "lead",
                 )
-                # Try native 3D FLUX+LoRA first; if LoRA alone misses >=0.68 face lock on attempts 0..1, apply yaw-matched de-purpled head lock!
-                need_head_lock = (not raw_gate["passed"]) and (anchor_bgr is not None) and (not has_lora or attempt >= 2)
+                # Head-cutout paste is strictly disabled by default (`allow_head_paste=False`) to prevent studio cutout halos!
+                need_head_lock = self.allow_head_paste and (not raw_gate["passed"]) and (anchor_bgr is not None) and (not has_lora)
                 if need_head_lock and anchor_bgr is not None:
                     t_cent = self.inspector.co_centroid if (is_feature and self.inspector.co_centroid is not None) else self.inspector.centroid
                     refined = _refine_head_identity_in_scene(cand_bgr, anchor_bgr, self.inspector.engine, target_centroid=t_cent)
@@ -429,7 +486,7 @@ class OpenSourceKeyframeGenerator:
                             prompt=subj_prompt,
                             image=ref_pil,
                             strength=0.22,
-                            num_inference_steps=4,
+                            num_inference_steps=self.inference_steps,
                             guidance_scale=0.0,
                             max_sequence_length=256,
                             joint_attention_kwargs=lora_kw,
@@ -452,13 +509,14 @@ class OpenSourceKeyframeGenerator:
                     min_beard_score=req_beard_gate,
                     target_artist="feature" if is_feature else "lead",
                 )
-                rank_val = float(gate["face_sim"]) + float(gate["beard_score"]) + (0.5 if gate["hat_ok"] else -1.0)
+                arm_bonus = _score_in_frame_arms(cand_bgr)
+                rank_val = float(gate["face_sim"]) + float(gate["beard_score"]) + arm_bonus + (0.5 if gate["hat_ok"] else -1.0)
             if rank_val > best_score:
                 best_score = rank_val
                 best_bgr = cand_bgr
                 best_meta = {**gate, "mode": mode, "seed": seed, "attempt": attempt + 1}
 
-            if gate["passed"]:
+            if gate["passed"] and (is_duet or _score_in_frame_arms(cand_bgr) >= 0.14):
                 break
 
         assert best_bgr is not None and best_meta is not None
