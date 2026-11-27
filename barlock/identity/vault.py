@@ -90,20 +90,24 @@ class BiometricFaceEngine:
         sess_opts.intra_op_num_threads = 2
         self.rec_sess = ort.InferenceSession(self.rec_path, sess_options=sess_opts, providers=providers)
         self.in_name = self.rec_sess.get_inputs()[0].name
+        self._det_cache: Dict[Tuple[int, int, float], object] = {}
 
     def detect_primary_face(self, bgr: np.ndarray, score_thr: float = 0.42) -> Optional[Tuple[np.ndarray, np.ndarray, float]]:
         """Return `(bbox_xywh, kps_5x2, score)` for the primary central/largest face, or `None`."""
         if bgr is None or bgr.size == 0:
             return None
         h, w = bgr.shape[:2]
-        # Downscale huge frames cleanly so YuNet receptive field covers close-up portraits accurately
         scale = 1.0
         work = bgr
         if max(h, w) > 960:
             scale = 960.0 / float(max(h, w))
             work = cv2.resize(bgr, (int(round(w * scale)), int(round(h * scale))), interpolation=cv2.INTER_AREA)
         wh, ww = work.shape[:2]
-        det = cv2.FaceDetectorYN.create(self.yunet_path, "", (ww, wh), score_thr, 0.3, 5000)
+        ckey = (ww, wh, score_thr)
+        det = self._det_cache.get(ckey)
+        if det is None:
+            det = cv2.FaceDetectorYN.create(self.yunet_path, "", (ww, wh), score_thr, 0.3, 5000)
+            self._det_cache[ckey] = det
         _, faces = det.detect(work)
         if faces is None or len(faces) == 0:
             return None
@@ -157,20 +161,21 @@ def extract_lower_face_signature(aligned_112: np.ndarray) -> Dict[str, float]:
     gy = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)
     grad = np.hypot(gx, gy)
 
-    cheek_l = L[57:71, 20:36]
-    cheek_r = L[57:71, 76:92]
-    skin_L = float(0.5 * (np.percentile(cheek_l, 65) + np.percentile(cheek_r, 65))) + 1e-5
+    # Exclude dark sunglasses plastic (`L <= 48`) when sampling bare mid-cheek/nose skin luminance!
+    mid_face = np.concatenate([L[60:78, 22:45].ravel(), L[60:78, 67:90].ravel(), L[56:72, 48:64].ravel()])
+    lit_skin = mid_face[mid_face > 48.0]
+    skin_L = float(np.percentile(lit_skin, 70) if len(lit_skin) >= 16 else np.percentile(mid_face, 85)) + 1e-5
 
-    jaw_l = L[82:105, 14:33]
-    jaw_r = L[82:105, 79:98]
-    chin = L[98:111, 43:69]
-    mustache = L[73:83, 38:74]
+    jaw_l = L[84:106, 14:34]
+    jaw_r = L[84:106, 78:98]
+    chin = L[99:112, 42:70]
+    mustache = L[74:85, 38:74]
 
-    jaw_dark = float(0.5 * ((skin_L - np.percentile(jaw_l, 35)) + (skin_L - np.percentile(jaw_r, 35))) / max(skin_L, 45.0))
-    chin_dark = float((skin_L - np.percentile(chin, 35)) / max(skin_L, 45.0))
-    must_dark = float((skin_L - np.percentile(mustache, 30)) / max(skin_L, 45.0))
+    jaw_dark = float(0.5 * ((skin_L - np.percentile(jaw_l, 30)) + (skin_L - np.percentile(jaw_r, 30))) / max(skin_L, 55.0))
+    chin_dark = float((skin_L - np.percentile(chin, 30)) / max(skin_L, 55.0))
+    must_dark = float((skin_L - np.percentile(mustache, 25)) / max(skin_L, 55.0))
 
-    jaw_tex = float(0.5 * (np.mean(grad[82:105, 14:33]) + np.mean(grad[82:105, 79:98])) / (np.mean(grad[57:71, 20:36]) + np.mean(grad[57:71, 76:92]) + 8.0))
+    jaw_tex = float(0.5 * (np.mean(grad[84:106, 14:34]) + np.mean(grad[84:106, 78:98])) / (np.mean(grad[62:76, 26:42]) + np.mean(grad[62:76, 70:86]) + 8.0))
 
     return {
         "skin_L": round(skin_L, 2),
@@ -222,15 +227,16 @@ def inspect_headwear_region(bgr: np.ndarray, bbox_xywh: np.ndarray) -> Dict[str,
 
 
 def measure_mouth_aperture(aligned_112: np.ndarray) -> float:
-    """Measure inner-oral cavity darkness + vertical lip separation on canonical `112x112` mouth ROI."""
-    mouth_roi = aligned_112[83:103, 40:72]
-    gray = cv2.cvtColor(mouth_roi, cv2.COLOR_BGR2GRAY).astype(np.float32)
-    # Oral cavity opening produces a dark horizontal trough between upper and lower vermilion lips
-    row_min = np.percentile(gray, 20, axis=1)
-    lip_ref = float(np.percentile(gray, 80)) + 1e-5
-    dark_gap = np.maximum(0.0, (lip_ref - row_min) / max(lip_ref, 40.0))
-    gy = np.abs(cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3))
-    return float(round(0.65 * float(np.mean(dark_gap[4:16])) + 0.35 * min(1.0, float(np.mean(gy)) / 65.0), 4))
+    """Measure true inter-lip opening (oral cavity shadow + exposed teeth contrast) strictly below the mustache."""
+    # Central vermilion/inter-lip slit `y=88..101, x=45..67` avoids upper mustache (`y=74..85`)!
+    slit_bgr = aligned_112[88:101, 45:67]
+    lab = cv2.cvtColor(slit_bgr, cv2.COLOR_BGR2LAB).astype(np.float32)
+    L = lab[:, :, 0]
+    A = lab[:, :, 1]  # Redness (`A` is high on closed pink/red lips, low on white teeth & dark oral cavity!)
+    # Closed lips have uniform warm `L` + high `A`; open mouth introduces dark inner cavity (`low L`) + white teeth (`low A, high L`) + high vertical std!
+    l_span = float(np.percentile(L, 90) - np.percentile(L, 10)) / 140.0
+    low_red_ratio = float(np.mean((A < 134.0) | (L < 45.0)))
+    return float(round(np.clip(0.55 * l_span + 0.45 * low_red_ratio, 0.0, 1.0), 4))
 
 
 def build_artist_vault(

@@ -1,29 +1,50 @@
-# Serverless Cloud Run L4 (24GB VRAM) / RunPod / Local Docker GPU Worker for BarLock (Apache-2.0)
-FROM nvidia/cuda:12.4.1-cudnn-runtime-ubuntu22.04
+# Cloud Run L4 (24GB) / Vertex AI A100 (40GB) / Local Docker GPU Worker for BarLock (Apache-2.0)
+FROM pytorch/pytorch:2.5.1-cuda12.4-cudnn9-runtime
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
     OMP_NUM_THREADS=1 \
-    PYTORCH_CUDA_ALLOC_CONF=max_split_size_mb:128 \
+    HF_HUB_ENABLE_HF_TRANSFER=1 \
+    PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
     BARLOCK_WEIGHTS_ROOT=/weights \
+    BARLOCK_WAN_REPO=/opt/Wan2.2 \
     PORT=8080
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    python3 python3-pip python3-venv git ffmpeg libsndfile1 libgl1 libglib2.0-0 curl \
+    git ffmpeg libsndfile1 libgl1 libglib2.0-0 fonts-dejavu-core curl ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /opt
-RUN git clone --depth 1 https://github.com/Wan-Video/Wan2.2.git /opt/Wan2.2 && \
-    git clone --depth 1 https://github.com/MeiGen-AI/InfiniteTalk.git /opt/InfiniteTalk && \
-    git clone --depth 1 https://github.com/kohya-ss/musubi-tuner.git /opt/musubi-tuner
+RUN git clone --depth 1 https://github.com/Wan-Video/Wan2.2.git /opt/Wan2.2
 
 WORKDIR /app
 COPY pyproject.toml README.md LICENSE ./
 COPY barlock ./barlock
 COPY deploy ./deploy
 
-RUN pip3 install --no-cache-dir --upgrade pip && \
-    pip3 install --no-cache-dir -e .[gpu] huggingface_hub[hf_transfer]
+RUN pip install --no-cache-dir --upgrade pip && \
+    pip install --no-cache-dir \
+      "diffusers>=0.32.2" \
+      "transformers>=4.49.0,<=4.51.3" \
+      "tokenizers>=0.20.3" \
+      "accelerate>=1.1.1" \
+      "peft>=0.13.2" \
+      "safetensors>=0.4.5" \
+      "sentencepiece>=0.2.0" \
+      "protobuf>=4.25.0" \
+      "spandrel>=0.4.0" \
+      "torchaudio" \
+      "onnxruntime>=1.19.0" \
+      "imageio>=2.34.0" \
+      "decord>=0.6.0" \
+      "einops>=0.8.0" \
+      "easydict>=1.13" \
+      "ftfy>=6.2.0" \
+      "dashscope" \
+      "tqdm" \
+      "huggingface_hub[hf_transfer]>=0.26.0" \
+      "google-cloud-storage>=2.18.0" && \
+    pip install --no-cache-dir -e .
 
 EXPOSE 8080
-CMD ["python3", "-m", "uvicorn", "deploy.gpu_worker_server:app", "--host", "0.0.0.0", "--port", "8080"]
+CMD ["python", "-m", "uvicorn", "deploy.gpu_worker_server:app", "--host", "0.0.0.0", "--port", "8080"]

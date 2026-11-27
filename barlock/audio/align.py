@@ -1,60 +1,164 @@
-"""20ms Syllable, Word & Bilabial Lip-Closure Alignment Engine (MIT / BSD stack).
+"""True 20ms Wav2Vec2 CTC Forced Phoneme & Syllable Alignment (`torchaudio.pipelines.MMS_FA`).
 
-Combines `faster-whisper` word timestamps (or an existing verified JSON transcript) with
-20ms vocal energy onset/offset tightening and `B/M/P` bilabial closure tagging so:
-1. No vocal performance cut ever opens mid-syllable or sits on dead lead-in silence.
-2. Our Quality Inspector can verify that the performer's lips physically close on `B/M/P` words.
+Replaces volume-trim + regex heuristics with real neural acoustic CTC forced alignment:
+- Runs Meta's `MMS_FA` 16kHz Wav2Vec2 acoustic model in windowed chunks across the dry solo vocal.
+- Decodes exact 20ms character/phoneme emission spans (`TokenSpan`) inside every sung/rapped word.
+- Classifies each acoustic span into `bilabial_closure` (`b`, `m`, `p`), `labiodental` (`f`, `v`),
+  `open_vowel` (`a`, `e`, `i`, `o`, `u`, `y`), or `consonant` so `ClipQualityInspector` verifies
+  frame-exact lip closures and vowel openings!
 """
 from __future__ import annotations
 
 import json
 import re
 from pathlib import Path
-from typing import List
+from typing import List, Optional
 
 import librosa
 import numpy as np
 
-from barlock.audio.stems import compute_vocal_activity_curve
-from barlock.models import WordSpan
+from barlock.models import PhonemeSpan, WordSpan
 
-BILABIAL_RE = re.compile(r"(?:^|[aeiouy])([bmp]|mm|bb|pp)", re.IGNORECASE)
-
-
-def word_requires_lip_closure(word: str) -> bool:
-    clean = re.sub(r"[^a-zA-Z]", "", word).lower()
-    if not clean:
-        return False
-    return bool(clean[0] in ("b", "m", "p") or clean[-1] in ("b", "m", "p") or BILABIAL_RE.search(clean))
+_MMS_CACHE: dict = {}
 
 
-def tighten_word_spans_to_dry_vocal(words: List[WordSpan], dry_vocal_path: str) -> List[WordSpan]:
-    """Snap word start/end times to actual 20ms dry vocal energy edges so Whisper padding never leaks silence."""
-    wav, _ = librosa.load(dry_vocal_path, sr=16000, mono=True)
-    act = compute_vocal_activity_curve(wav, sr=16000, hz=50)
-    n = len(act)
-    tightened: List[WordSpan] = []
+def _get_mms_bundle(device: str):
+    import torchaudio
 
-    for w in words:
-        i0 = max(0, min(n - 1, int(round(w.start_sec * 50))))
-        i1 = max(i0 + 1, min(n, int(round(w.end_sec * 50))))
-        # Trim leading frames below 0.06 vocal activity (up to 240ms)
-        trim_limit = min(i1 - 1, i0 + 12)
-        while i0 < trim_limit and act[i0] < 0.06:
-            i0 += 1
-        # Trim trailing frames below 0.05 vocal activity
-        floor_limit = max(i0 + 1, i1 - 12)
-        while i1 > floor_limit and act[i1 - 1] < 0.05:
-            i1 -= 1
-        tightened.append(
-            WordSpan(
-                word=w.word,
-                start_sec=round(i0 / 50.0, 3),
-                end_sec=round(max(i0 + 1, i1) / 50.0, 3),
-                closes_lips=word_requires_lip_closure(w.word),
-            )
-        )
-    return tightened
+    if "bundle" not in _MMS_CACHE or _MMS_CACHE.get("device") != device:
+        bundle = torchaudio.pipelines.MMS_FA
+        model = bundle.get_model(with_star=False).to(device).eval()
+        tokenizer = bundle.get_tokenizer()
+        aligner = bundle.get_aligner()
+        _MMS_CACHE["bundle"] = bundle
+        _MMS_CACHE["model"] = model
+        _MMS_CACHE["tokenizer"] = tokenizer
+        _MMS_CACHE["aligner"] = aligner
+        _MMS_CACHE["device"] = device
+    return _MMS_CACHE["bundle"], _MMS_CACHE["model"], _MMS_CACHE["tokenizer"], _MMS_CACHE["aligner"]
+
+
+def _classify_token(ch: str) -> str:
+    c = ch.lower()
+    if c in ("b", "m", "p"):
+        return "bilabial_closure"
+    if c in ("f", "v"):
+        return "labiodental"
+    if c in ("a", "e", "i", "o", "u", "y"):
+        return "open_vowel"
+    return "consonant"
+
+
+def _normalize_mms_word(word: str) -> str:
+    # MMS_FA vocabulary contains lowercase a-z and apostrophe
+    return re.sub(r"[^a-z']", "", word.lower().replace("0", "o").replace("1", "i"))
+
+
+def run_mms_forced_alignment(
+    dry_vocal_16k_path: str,
+    rough_words: List[WordSpan],
+    window_max_sec: float = 18.0,
+    device: Optional[str] = None,
+) -> List[WordSpan]:
+    """Run true `torchaudio.pipelines.MMS_FA` CTC forced alignment across word phrases."""
+    import torch
+
+    if not rough_words:
+        return []
+
+    dev = device or ("cuda" if torch.cuda.is_available() else "cpu")
+    bundle, model, tokenizer, aligner = _get_mms_bundle(dev)
+    sr = int(bundle.sample_rate)  # 16000 Hz
+    wav_np, _ = librosa.load(dry_vocal_16k_path, sr=sr, mono=True)
+    total_samples = len(wav_np)
+
+    # Group rough words into contiguous acoustic phrases (`<= window_max_sec`, split at pauses `>= 0.45s`)
+    groups: List[List[WordSpan]] = []
+    cur_grp: List[WordSpan] = []
+    for w in rough_words:
+        if not cur_grp:
+            cur_grp.append(w)
+            continue
+        gap = w.start_sec - cur_grp[-1].end_sec
+        span = w.end_sec - cur_grp[0].start_sec
+        if gap >= 0.45 or span >= window_max_sec:
+            groups.append(cur_grp)
+            cur_grp = [w]
+        else:
+            cur_grp.append(w)
+    if cur_grp:
+        groups.append(cur_grp)
+
+    aligned_words: List[WordSpan] = []
+
+    with torch.inference_mode():
+        for grp in groups:
+            pad_pre = 0.22
+            pad_post = 0.26
+            t0 = max(0.0, grp[0].start_sec - pad_pre)
+            t1 = min(total_samples / float(sr), grp[-1].end_sec + pad_post)
+            s0 = int(round(t0 * sr))
+            s1 = max(s0 + 640, int(round(t1 * sr)))
+            chunk = torch.from_numpy(wav_np[s0:s1]).unsqueeze(0).to(dev)
+
+            clean_pairs = [(w, _normalize_mms_word(w.word)) for w in grp]
+            valid_pairs = [(w, norm) for w, norm in clean_pairs if len(norm) > 0]
+            if not valid_pairs:
+                aligned_words.extend(grp)
+                continue
+
+            try:
+                emission, _ = model(chunk)
+                emis_0 = emission[0].cpu()
+                num_frames = emis_0.size(0)
+                chunk_dur = (s1 - s0) / float(sr)
+                frame_sec = chunk_dur / max(1, num_frames)
+
+                tokens = tokenizer([norm for _, norm in valid_pairs])
+                token_spans_per_word = aligner(emis_0, tokens)
+
+                v_idx = 0
+                for orig_w, norm in clean_pairs:
+                    if not norm:
+                        aligned_words.append(orig_w)
+                        continue
+                    w_spans = token_spans_per_word[v_idx]
+                    v_idx += 1
+                    if not w_spans:
+                        aligned_words.append(orig_w)
+                        continue
+
+                    ph_list: List[PhonemeSpan] = []
+                    for ch_idx, sp in enumerate(w_spans):
+                        ch = norm[ch_idx] if ch_idx < len(norm) else norm[-1]
+                        ps0 = round(t0 + sp.start * frame_sec, 3)
+                        ps1 = round(t0 + max(sp.start + 1, sp.end) * frame_sec, 3)
+                        ph_list.append(
+                            PhonemeSpan(
+                                token=ch,
+                                kind=_classify_token(ch),
+                                start_sec=ps0,
+                                end_sec=ps1,
+                                confidence=round(float(sp.score), 3),
+                            )
+                        )
+                    ws0 = ph_list[0].start_sec
+                    ws1 = max(ws0 + 0.04, ph_list[-1].end_sec)
+                    has_bilabial = any(p.kind == "bilabial_closure" for p in ph_list)
+                    aligned_words.append(
+                        WordSpan(
+                            word=orig_w.word,
+                            start_sec=ws0,
+                            end_sec=ws1,
+                            closes_lips=has_bilabial,
+                            phonemes=ph_list,
+                        )
+                    )
+            except Exception:
+                # If an isolated noisy ad-lib window exceeds CTC trellis length, keep rough timestamps for that window
+                aligned_words.extend(grp)
+
+    return aligned_words
 
 
 def load_or_transcribe_words(
@@ -62,12 +166,11 @@ def load_or_transcribe_words(
     transcript_json_path: str | None = None,
     whisper_model: str = "medium",
 ) -> List[WordSpan]:
-    """Load word timestamps from an existing transcript JSON or run `faster-whisper` word-level alignment."""
+    """Load or transcribe word spans, then run `torchaudio.pipelines.MMS_FA` 20ms forced phoneme alignment."""
     raw_words: List[WordSpan] = []
 
     if transcript_json_path and Path(transcript_json_path).exists():
         data = json.loads(Path(transcript_json_path).read_text(encoding="utf-8"))
-        # Support Whisper/Suno/custom word formats: `words` list or `segments[*].words` or `chunks`
         items = []
         if isinstance(data, dict):
             if isinstance(data.get("words"), list):
@@ -77,7 +180,6 @@ def load_or_transcribe_words(
                     if isinstance(seg.get("words"), list):
                         items.extend(seg["words"])
                     elif "start" in seg and "text" in seg:
-                        # Subdivide segment evenly across whitespace words if per-word array absent
                         toks = str(seg["text"]).strip().split()
                         if toks:
                             s0, s1 = float(seg["start"]), float(seg["end"])
@@ -98,7 +200,7 @@ def load_or_transcribe_words(
                 continue
             s0 = float(it.get("start", it.get("start_sec", 0.0)))
             s1 = float(it.get("end", it.get("end_sec", s0 + 0.22)))
-            raw_words.append(WordSpan(word=wtxt, start_sec=s0, end_sec=max(s0 + 0.04, s1), closes_lips=word_requires_lip_closure(wtxt)))
+            raw_words.append(WordSpan(word=wtxt, start_sec=s0, end_sec=max(s0 + 0.04, s1)))
 
     if not raw_words:
         from faster_whisper import WhisperModel  # type: ignore
@@ -109,13 +211,6 @@ def load_or_transcribe_words(
             for w in seg.words or []:
                 txt = (w.word or "").strip()
                 if txt:
-                    raw_words.append(
-                        WordSpan(
-                            word=txt,
-                            start_sec=float(w.start),
-                            end_sec=max(float(w.start) + 0.04, float(w.end)),
-                            closes_lips=word_requires_lip_closure(txt),
-                        )
-                    )
+                    raw_words.append(WordSpan(word=txt, start_sec=float(w.start), end_sec=max(float(w.start) + 0.04, float(w.end))))
 
-    return tighten_word_spans_to_dry_vocal(raw_words, dry_vocal_path)
+    return run_mms_forced_alignment(dry_vocal_path, raw_words)
