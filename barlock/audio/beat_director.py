@@ -412,7 +412,7 @@ def build_beat_locked_timeline(
                     position=pos,
                     shot_id=sid,
                     kind=ShotKind.ARTIST_ACTION,
-                    backend=SynthBackend.WAN_TI2V_5B,
+                    backend=SynthBackend.WAN_S2V_14B,
                     framing=FramingStyle.THREE_QUARTER,
                     section=str(concept.get("section", "Verse")),
                     look_id=look.look_id if look else "",

@@ -312,7 +312,7 @@ def main() -> None:
                         artist=manifest.artist,
                         inspector=inspector,
                         model_id_or_path="unsloth/FLUX.1-schnell",
-                        max_seeds=4,
+                        max_seeds=6,
                         co_artist=manifest.co_artist,
                     )
                 kf_local = kf_dir / f"{s.shot_id}.jpg"
@@ -343,7 +343,7 @@ def main() -> None:
         return
 
     # Phase 2: Download required Wan2.2 engines (deduplicating 11.4GB T5-XXL via symlinks) & render in engine-grouped waves!
-    action_kinds = {ShotKind.CINEMA_ACTION, ShotKind.ARTIST_ACTION}
+    action_kinds = {ShotKind.CINEMA_ACTION}
     need_ti2v = any(s.kind in action_kinds for s in ordered_shots)
     need_s2v = any(s.kind not in action_kinds for s in ordered_shots)
     if need_s2v:

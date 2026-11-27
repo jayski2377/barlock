@@ -592,21 +592,19 @@ class LocalGPUSynthWorker:
         aligned_pose_mp4: Optional[str] = None
         active_artist_for_pose = co_artist if (shot.performer_slot == "feature" and co_artist is not None) else artist
         src_drv = driver_video_mp4 or shot.driver_clip_path
-        if shot.kind in (ShotKind.VOCAL_PERFORMANCE, ShotKind.MOTION_TRANSFER, ShotKind.DANCE_CHOREOGRAPHY):
+        if shot.kind in (ShotKind.VOCAL_PERFORMANCE, ShotKind.ARTIST_ACTION, ShotKind.MOTION_TRANSFER, ShotKind.DANCE_CHOREOGRAPHY):
             is_fb = shot.kind == ShotKind.DANCE_CHOREOGRAPHY
-            style_key = (
-                (shot.choreography_style or "hiphop_bounce")
-                if is_fb
-                else (
-                    shot.motion_style
-                    or select_vocal_motion_style(
-                        active_artist_for_pose.genre,
-                        active_artist_for_pose.vocal_delivery,
-                        shot.position,
-                        shot.section,
-                    )
+            if is_fb:
+                style_key = shot.choreography_style or "hiphop_bounce"
+            elif shot.kind == ShotKind.ARTIST_ACTION:
+                style_key = shot.motion_style or ("dance_club_rhythm" if shot.position % 2 == 0 else "rap_chain_bounce")
+            else:
+                style_key = shot.motion_style or select_vocal_motion_style(
+                    active_artist_for_pose.genre,
+                    active_artist_for_pose.vocal_delivery,
+                    shot.position,
+                    shot.section,
                 )
-            )
             pose_tmp = str(Path(tempfile.gettempdir()) / f"bl_pose_{shot.shot_id}_{seed}.mp4")
             try:
                 aligned_pose_mp4 = render_retargeted_wan_pose_mp4(
@@ -627,7 +625,7 @@ class LocalGPUSynthWorker:
                 aligned_pose_mp4 = None
 
         try:
-            if shot.kind in (ShotKind.CINEMA_ACTION, ShotKind.ARTIST_ACTION):
+            if shot.kind == ShotKind.CINEMA_ACTION:
                 if (self.weights_root / "Wan2.2-I2V-A14B").exists():
                     i2v = self._get_i2v_engine()
                     from PIL import Image
@@ -819,12 +817,24 @@ class LocalGPUSynthWorker:
                 if active_artist.wan_lora_safetensors and Path(active_artist.wan_lora_safetensors).exists() and target_mod is not None:
                     _, undo_records = merge_lora_safetensors_in_place(target_mod, active_artist.wan_lora_safetensors, scale=lora_scale)
 
+                silent_artist_wav: Optional[str] = None
+                s2v_audio_arg = str(vocal_slice_wav)
+                if shot.kind == ShotKind.ARTIST_ACTION or shot.active_vocal_ratio < 0.08:
+                    silent_artist_wav = str(Path(tempfile.gettempdir()) / f"silent_act_{shot.shot_id}_{seed}.wav")
+                    sf.write(
+                        silent_artist_wav,
+                        np.zeros(int((shot.duration_sec + 0.35) * 16000), dtype=np.float32),
+                        16000,
+                        subtype="PCM_16",
+                    )
+                    s2v_audio_arg = silent_artist_wav
+
                 try:
                     with torch.no_grad():
                         vid = s2v.generate(
                             input_prompt=prompt,
                             ref_image_path=keyframe_jpg,
-                            audio_path=str(vocal_slice_wav),
+                            audio_path=s2v_audio_arg,
                             enable_tts=False,
                             tts_prompt_audio=None,
                             tts_prompt_text=None,
@@ -843,6 +853,8 @@ class LocalGPUSynthWorker:
                         )
                     self._save_wan_video_tensor(vid, tmp_raw, fps=sample_fps)
                 finally:
+                    if silent_artist_wav and os.path.exists(silent_artist_wav):
+                        os.remove(silent_artist_wav)
                     if undo_records:
                         unmerge_lora_records(undo_records)
         finally:

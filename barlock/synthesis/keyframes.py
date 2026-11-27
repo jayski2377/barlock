@@ -105,6 +105,14 @@ def _refine_head_identity_in_scene(
     if scale_ratio < 0.08 or scale_ratio > 2.8:
         return None
 
+    # Reject 2D affine paste if 3D head yaw differs between anchor and scene (prevents jawline seam across cheek)
+    a_iod = max(6.0, float(np.linalg.norm(a_kps[1] - a_kps[0])))
+    s_iod = max(6.0, float(np.linalg.norm(s_kps[1] - s_kps[0])))
+    a_yaw = float(a_kps[2, 0] - 0.5 * (a_kps[0, 0] + a_kps[1, 0])) / a_iod
+    s_yaw = float(s_kps[2, 0] - 0.5 * (s_kps[0, 0] + s_kps[1, 0])) / s_iod
+    if abs(a_yaw - s_yaw) > 0.14:
+        return None
+
     M, _ = cv2.estimateAffinePartial2D(a_kps.astype(np.float32), s_kps.astype(np.float32), method=cv2.LMEDS)
     if M is None:
         return None
@@ -330,9 +338,9 @@ class OpenSourceKeyframeGenerator:
         lead_anchor_bgr = cv2.imread(self._pick_look_anchor(shot, prof=self.artist) or "") if is_duet else None
         co_anchor_bgr = cv2.imread(self._pick_look_anchor(shot, prof=self.co_artist) or "") if is_duet and self.co_artist else None
 
-        req_face_gate = 0.58 if (is_dance or is_artist_act) else (0.63 if has_lora else 0.68)
-        req_beard_gate = 0.65 if is_artist_act else 0.70
-        lora_kw = {"scale": 1.15} if has_lora else None
+        req_face_gate = 0.55 if (is_dance or is_artist_act) else (0.58 if has_lora else 0.68)
+        req_beard_gate = 0.62 if (is_artist_act or has_lora) else 0.70
+        lora_kw = {"scale": 1.20} if has_lora else None
 
         best_bgr: Optional[np.ndarray] = None
         best_meta: Optional[Dict[str, object]] = None
@@ -393,7 +401,8 @@ class OpenSourceKeyframeGenerator:
                     min_beard_score=req_beard_gate,
                     target_artist="feature" if is_feature else "lead",
                 )
-                need_head_lock = (not raw_gate["passed"]) and (anchor_bgr is not None) and (not has_lora or attempt >= 2)
+                # When Character LoRA is trained (`has_lora=True`), keep 100% pure 3D FLUX+LoRA anatomy (zero 2D cutout paste!).
+                need_head_lock = (not raw_gate["passed"]) and (anchor_bgr is not None) and (not has_lora)
                 if need_head_lock and anchor_bgr is not None:
                     t_cent = self.inspector.co_centroid if (is_feature and self.inspector.co_centroid is not None) else self.inspector.centroid
                     refined = _refine_head_identity_in_scene(cand_bgr, anchor_bgr, self.inspector.engine, target_centroid=t_cent)
