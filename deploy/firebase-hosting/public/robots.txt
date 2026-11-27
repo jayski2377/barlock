@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://barlockstudio.web.app/sitemap.xml

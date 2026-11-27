@@ -117,6 +117,53 @@ class BiometricFaceEngine:
         kps = best[4:14].reshape(5, 2).astype(np.float32) * inv
         return bbox, kps, float(best[14])
 
+    def detect_all_faces(self, bgr: np.ndarray, score_thr: float = 0.38) -> List[Tuple[np.ndarray, np.ndarray, float]]:
+        """Return all detected faces sorted left-to-right `(bbox_xywh, kps_5x2, score)` for two-singer duet shots."""
+        if bgr is None or bgr.size == 0:
+            return []
+        h, w = bgr.shape[:2]
+        scale = 1.0
+        work = bgr
+        if max(h, w) > 960:
+            scale = 960.0 / float(max(h, w))
+            work = cv2.resize(bgr, (int(round(w * scale)), int(round(h * scale))), interpolation=cv2.INTER_AREA)
+        wh, ww = work.shape[:2]
+        ckey = (ww, wh, score_thr)
+        det = self._det_cache.get(ckey)
+        if det is None:
+            det = cv2.FaceDetectorYN.create(self.yunet_path, "", (ww, wh), score_thr, 0.3, 5000)
+            self._det_cache[ckey] = det
+        _, faces = det.detect(work)
+        if faces is None or len(faces) == 0:
+            return []
+        inv = 1.0 / scale
+        out: List[Tuple[np.ndarray, np.ndarray, float]] = []
+        for f in faces:
+            bbox = f[:4].astype(np.float32) * inv
+            kps = f[4:14].reshape(5, 2).astype(np.float32) * inv
+            out.append((bbox, kps, float(f[14])))
+        out.sort(key=lambda item: float(item[0][0] + 0.5 * item[0][2]))
+        return out
+
+    def analyze_all_faces(self, bgr: np.ndarray, score_thr: float = 0.38) -> List[Dict]:
+        """Analyze all faces in frame sorted left-to-right (`person1` left, `person2` right)."""
+        results: List[Dict] = []
+        for bbox, kps, score in self.detect_all_faces(bgr, score_thr=score_thr):
+            aligned = umeyama_align_112(bgr, kps)
+            emb = self.embed_aligned_112(aligned)
+            results.append(
+                {
+                    "bbox": bbox.tolist(),
+                    "det_score": round(score, 4),
+                    "embedding": emb,
+                    "aligned_112": aligned,
+                    "lower_sig": extract_lower_face_signature(aligned),
+                    "headwear": inspect_headwear_region(bgr, bbox),
+                    "mouth_aperture": measure_mouth_aperture(aligned),
+                }
+            )
+        return results
+
     def embed_aligned_112(self, aligned_bgr: np.ndarray) -> np.ndarray:
         rgb = cv2.cvtColor(aligned_bgr, cv2.COLOR_BGR2RGB).astype(np.float32)
         blob = np.transpose((rgb - 127.5) / 127.5, (2, 0, 1))[None, ...]

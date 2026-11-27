@@ -1,0 +1,13 @@
+.git
+.gitignore
+__pycache__
+*.pyc
+*.pyo
+*.egg-info
+.venv
+venv
+projects/
+notebooks/
+tests/
+barlock/web/assets/stitch_desktop_platform.png
+barlock/web/assets/stitch_mobile_studio.png

@@ -1,34 +1,36 @@
 """Musical-Accent & Vocal-Onset Beat Director (`0.000 ms` Zero-Drift Cut Engine).
 
-Implements the exact Hype Williams / commercial hip-hop & pop editing laws:
+Implements commercial hip-hop & pop music video editing laws:
 1. Cuts snap strictly to integer frames (`fps=25` or `30`, `sum(duration_frames) == total_frames`, `0.000ms` drift).
 2. Cut accents are ranked from real multi-stem physics:
-   `Measure Downbeat (1.00)` > `808 Bass Drop (0.90)` > `Snare Backbeat (0.85)` > `Kick Hit (0.72)` > `Vocal Onset (0.68)`.
-3. Shot lengths stay tight (`min_shot_sec=1.8s`, `target_shot_sec=2.8s`, `max_shot_sec=3.8s`).
-4. Zero Silent Openings: A vocal performance shot NEVER opens on `>0.28s` of dead silence. If a bar begins
-   with an instrumental breather, the director inserts an action/B-roll cut first and cuts to the artist
-   right on the vocal entrance!
-5. Smart Shot Routing: Clean solo vocal windows (`active_vocal_ratio >= 0.30`) route to `VOCAL_PERFORMANCE`
-   (`Wan2.2-S2V-14B` / `InfiniteTalk`); instrumental drops, breath gaps, and wide establishers route to `CINEMA_ACTION`.
+   `Measure Downbeat (1.00)` > `808 Bass Drop (0.90)` > `Phrase Onset (0.88)` > `Snare Backbeat (0.85)` > `Kick Hit (0.72)`.
+3. Shot lengths stay tight (`min_shot_sec=1.92s`, `target_shot_sec=2.88s`, `max_shot_sec=3.84s`).
+4. Zero Silent Openings: A vocal performance shot never opens on dead silence before vocals enter.
+5. Lyric-Grounded Storyboard + Auto Social Reels: Every bar receives a unique lyric-matched scene from
+   `barlock.audio.storyboard.generate_lyric_storyboard`, plus 4 peak-energy `ReelSpec` windows for `9:16` Shorts.
 """
 from __future__ import annotations
 
-from typing import List, Sequence, Tuple
+from typing import Dict, List, Sequence, Tuple
 
 import librosa
 import numpy as np
 from scipy import signal
 
 from barlock.audio.stems import compute_vocal_activity_curve
+from barlock.audio.storyboard import generate_lyric_storyboard
 from barlock.models import (
     ArtistProfile,
     BeatEvent,
     FramingStyle,
+    ReelSpec,
     ShotKind,
     ShotSpec,
     SynthBackend,
     WordSpan,
 )
+from barlock.synthesis.choreography import CHOREOGRAPHY_PRESETS, infer_choreography_preset_for_genre
+from barlock.synthesis.duet import diarize_duet_windows
 
 
 def detect_musical_accents(
@@ -50,7 +52,6 @@ def detect_musical_accents(
     bpm = float(np.atleast_1d(tempo)[0])
     beat_times = librosa.frames_to_time(beat_frames_lib, sr=sr, hop_length=512)
 
-    # Snare band (1.6kHz - 6.5kHz) vs Kick band (45Hz - 130Hz) onset strength
     sos_snare = signal.butter(3, [1600.0, 6500.0], btype="bandpass", fs=sr, output="sos")
     sos_kick = signal.butter(3, [45.0, 130.0], btype="bandpass", fs=sr, output="sos")
     snare_env = librosa.onset.onset_strength(y=signal.sosfiltfilt(sos_snare, y_drums), sr=sr, hop_length=512)
@@ -66,7 +67,6 @@ def detect_musical_accents(
     kick_n = norm_arr(kick_env)
     bass_n = norm_arr(bass_jump)
 
-    # Identify best 4-beat bar phase (0..3) with strongest kick+bass downbeat energy
     phase_scores = [0.0, 0.0, 0.0, 0.0]
     for bi, bt in enumerate(beat_times):
         li = min(len(kick_n) - 1, librosa.time_to_frames(bt, sr=sr, hop_length=512))
@@ -95,11 +95,79 @@ def detect_musical_accents(
     return round(bpm, 2), total_frames, total_dur_locked, events
 
 
+def select_peak_social_reels(shots: Sequence[ShotSpec], fps: int = 25, count: int = 4, target_sec: float = 22.0) -> List[ReelSpec]:
+    """Select `count` non-overlapping high-vocal-density cut-aligned windows (`~18-26s` each) for `9:16` Vertical Shorts."""
+    if not shots:
+        return []
+    total_dur = shots[-1].end_sec
+    if total_dur <= target_sec * 1.25:
+        return [
+            ReelSpec(
+                reel_id="REEL_1_FULL_HIGHLIGHT",
+                title="Highlight Reel 1",
+                start_frame=shots[0].start_frame,
+                end_frame=shots[-1].end_frame,
+                start_sec=shots[0].start_sec,
+                end_sec=shots[-1].end_sec,
+                duration_sec=round(shots[-1].end_sec - shots[0].start_sec, 4),
+            )
+        ]
+
+    candidates: List[Tuple[float, int, int]] = []
+    for i in range(len(shots)):
+        j = i
+        while j < len(shots) - 1 and (shots[j].end_sec - shots[i].start_sec) < target_sec:
+            j += 1
+        dur = shots[j].end_sec - shots[i].start_sec
+        if dur < 14.0:
+            continue
+        win = shots[i : j + 1]
+        score = sum(s.active_vocal_ratio * s.duration_sec for s in win) / max(1.0, dur)
+        if any(s.section.lower() == "hook" for s in win):
+            score += 0.18
+        candidates.append((score, i, j))
+
+    candidates.sort(key=lambda x: x[0], reverse=True)
+    chosen: List[Tuple[int, int]] = []
+    for _, i, j in candidates:
+        s0, e0 = shots[i].start_sec, shots[j].end_sec
+        if all(e0 <= shots[ci].start_sec + 2.0 or s0 >= shots[cj].end_sec - 2.0 for ci, cj in chosen):
+            chosen.append((i, j))
+        if len(chosen) >= count:
+            break
+
+    chosen.sort(key=lambda pair: shots[pair[0]].start_frame)
+    reels: List[ReelSpec] = []
+    for r_idx, (i, j) in enumerate(chosen, 1):
+        lead_title = shots[i].title.upper().replace(" ", "_")[:24]
+        lead_title = "".join(ch if ch.isalnum() or ch == "_" else "" for ch in lead_title).strip("_") or f"CUT_{r_idx}"
+        reels.append(
+            ReelSpec(
+                reel_id=f"REEL_{r_idx}_{lead_title}",
+                title=f"Reel {r_idx}: {shots[i].title}",
+                start_frame=shots[i].start_frame,
+                end_frame=shots[j].end_frame,
+                start_sec=shots[i].start_sec,
+                end_sec=shots[j].end_sec,
+                duration_sec=round(shots[j].end_sec - shots[i].start_sec, 4),
+            )
+        )
+    return reels
+
+
 def build_beat_locked_timeline(
     master_audio_path: str,
     dry_vocal_path: str,
     words: Sequence[WordSpan],
     artist: ArtistProfile,
+    song_title: str = "",
+    creative_brief: str = "",
+    genre: str = "",
+    culture_and_era: str = "",
+    film_look: str = "kodak_35mm",
+    co_artist: ArtistProfile | None = None,
+    choreography_mode: str = "none",
+    choreography_video_path: str = "",
     scene_concepts: Sequence[dict] | None = None,
     drums_path: str | None = None,
     bass_path: str | None = None,
@@ -108,17 +176,19 @@ def build_beat_locked_timeline(
     target_shot_sec: float = 2.88,
     max_shot_sec: float = 3.84,
 ) -> Tuple[float, int, float, List[ShotSpec]]:
-    """Build a complete zero-drift `ShotSpec` cut list snapped to musical accents and vocal entrances."""
+    """Build a complete zero-drift `ShotSpec` cut list snapped to musical accents and lyric scenes."""
     bpm, total_frames, total_dur, accents = detect_musical_accents(master_audio_path, drums_path, bass_path, fps=fps)
+    # Adapt default shot breathing room for slower melodic genres (R&B, Country, Soul, Gospel) vs rapid rap/dance cuts
+    style_blob = f"{genre} {artist.genre} {culture_and_era} {creative_brief}".lower()
+    if min_shot_sec == 1.92 and any(k in style_blob for k in ("ballad", "r&b", "rnb", "soul", "country", "gospel", "acoustic", "folk")):
+        min_shot_sec, target_shot_sec, max_shot_sec = 2.24, 3.36, 4.48
     wav_16k, _ = librosa.load(dry_vocal_path, sr=16000, mono=True)
     act_50hz = compute_vocal_activity_curve(wav_16k, sr=16000, hz=50)
 
-    # Merge lyric phrase onsets (words preceded by >=0.26s vocal pause) into candidate cut frames
     accent_by_frame = {e.frame_idx: e for e in accents}
     prev_end = -1.0
     for w in words:
         if prev_end < 0 or (w.start_sec - prev_end) >= 0.26:
-            # Cut 2 frames (80ms) before the consonant onset so mouth articulation starts naturally
             vf = max(1, min(total_frames - 1, int(round(w.start_sec * fps)) - 2))
             if vf not in accent_by_frame:
                 accent_by_frame[vf] = BeatEvent(time_sec=round(vf / float(fps), 4), frame_idx=vf, strength=0.88, kind="phrase_onset")
@@ -136,7 +206,6 @@ def build_beat_locked_timeline(
         lo, hi = cur + min_f, min(total_frames - min_f, cur + max_f)
         in_win = [e for e in sorted_candidates if lo <= e.frame_idx <= hi]
         if in_win:
-            # Score balances accent strength against proximity to target_shot_sec
             best = max(
                 in_win,
                 key=lambda e: e.strength - 0.28 * (abs(e.frame_idx - (cur + tgt_f)) / float(max_f - min_f + 1)),
@@ -145,7 +214,6 @@ def build_beat_locked_timeline(
         else:
             nxt = min(total_frames - min_f, cur + tgt_f)
 
-        # Anti-silent-opening rule: if `[cur..nxt]` starts silent for >0.32s and then vocals enter with >=1.8s remaining, split at vocal entrance!
         s_sec = cur / float(fps)
         e_sec = nxt / float(fps)
         first_w = next((w for w in words if s_sec <= w.start_sec < e_sec - min_shot_sec), None)
@@ -159,22 +227,8 @@ def build_beat_locked_timeline(
 
     cut_frames.append(total_frames)
 
-    looks = artist.wardrobe_looks or []
-    framings_cycle = [FramingStyle.WAIST_UP, FramingStyle.THREE_QUARTER, FramingStyle.CHEST_UP, FramingStyle.WAIST_UP]
-    cameras_cycle = [
-        "Low 35mm anamorphic dolly push-in, off-center left third",
-        "Smooth three-quarter gimbal tracking glide, right third",
-        "Locked 50mm medium portrait with shallow neon bokeh",
-        "Low upward hero angle with subtle handheld energy",
-    ]
-    default_envs = scene_concepts or [
-        {"section": "Performance", "title": "Midnight Neon Avenue", "env": "rain-slick neon boulevard with matte-black widebody coupe headlights in background bokeh"},
-        {"section": "Performance", "title": "Crimson Studio Console", "env": "moody analog recording studio lit by warm amber VU meters and crimson ceiling tubes"},
-        {"section": "Performance", "title": "Penthouse Skyline Glass", "env": "high-rise floor-to-ceiling glass overlooking glittering night city highway trails"},
-        {"section": "Action", "title": "Widebody Coupe Midnight Run", "env": "low asphalt tracking shot of a matte-black widebody coupe roaring past neon palm silhouettes at midnight"},
-    ]
-
-    shots: List[ShotSpec] = []
+    # First pass: compute exact vocal activity and lyric slice for each beat-locked window
+    raw_windows: List[Dict[str, object]] = []
     for idx in range(len(cut_frames) - 1):
         sf0, ef0 = cut_frames[idx], cut_frames[idx + 1]
         df = ef0 - sf0
@@ -182,7 +236,6 @@ def build_beat_locked_timeline(
         s1 = round(ef0 / float(fps), 4)
         dur = round(df / float(fps), 4)
 
-        # Measure true dry solo vocal activity inside `[s0, s1]`
         a0 = max(0, min(len(act_50hz) - 1, int(round(s0 * 50))))
         a1 = max(a0 + 1, min(len(act_50hz), int(round(s1 * 50))))
         seg_act = act_50hz[a0:a1]
@@ -190,17 +243,134 @@ def build_beat_locked_timeline(
 
         shot_words = [w for w in words if w.end_sec > s0 + 0.04 and w.start_sec < s1 - 0.04]
         lyric_line = " ".join(w.word for w in shot_words).strip()
-
-        # Route shot: vocal performance when voice is active, with periodic high-impact B-roll breathers on low-vocal bars
         is_vocal = bool(voc_ratio >= 0.24 and len(shot_words) >= 2)
-        concept = default_envs[idx % len(default_envs)]
-        pos = idx + 1
-        sid = f"bl_{pos:03d}"
+        raw_windows.append(
+            {
+                "sf0": sf0,
+                "ef0": ef0,
+                "df": df,
+                "s0": s0,
+                "s1": s1,
+                "start_sec": s0,
+                "end_sec": s1,
+                "dur": dur,
+                "active_vocal_ratio": round(voc_ratio, 3),
+                "words": shot_words,
+                "lyric_text": lyric_line,
+                "kind": "vocal_performance" if is_vocal else "cinema_action",
+            }
+        )
 
-        if is_vocal:
+    # Second pass: generate unique lyric-grounded storyboard scenes (zero 4-scene loop!)
+    if scene_concepts and len(scene_concepts) > 0:
+        planned_scenes = [dict(scene_concepts[i % len(scene_concepts)]) for i in range(len(raw_windows))]
+    else:
+        planned_scenes = generate_lyric_storyboard(
+            raw_windows,
+            artist=artist,
+            song_title=song_title,
+            creative_brief=creative_brief,
+            genre=genre or artist.genre,
+            culture_and_era=culture_and_era or artist.culture_and_era,
+            film_look=film_look,
+        )
+
+    looks = artist.wardrobe_looks or []
+    co_looks = (co_artist.wardrobe_looks if co_artist else None) or []
+    framings_cycle = [FramingStyle.WAIST_UP, FramingStyle.THREE_QUARTER, FramingStyle.WAIST_UP, FramingStyle.CHEST_UP]
+
+    eff_choreo = infer_choreography_preset_for_genre(
+        genre or artist.genre,
+        "auto" if (choreography_video_path and choreography_mode in ("", "none")) else choreography_mode,
+    )
+    duet_slots = diarize_duet_windows(dry_vocal_path, raw_windows, has_co_artist=(co_artist is not None))
+
+    shots: List[ShotSpec] = []
+    for idx, win in enumerate(raw_windows):
+        concept = planned_scenes[idx]
+        pos = idx + 1
+        sid = str(concept.get("shot_id") or f"bl_{pos:03d}")
+        is_vocal = win["kind"] == "vocal_performance"
+        slot = duet_slots[idx] if idx < len(duet_slots) else "lead"
+
+        is_duet_cut = bool(is_vocal and co_artist is not None and slot == "duet")
+        is_dance_cut = bool(
+            eff_choreo != "none"
+            and not is_duet_cut
+            and ((is_vocal and (idx + 1) % 3 == 0) or (not is_vocal and idx % 2 == 1))
+        )
+
+        if is_duet_cut:
+            explicit_look = str(concept.get("look_id") or "")
+            look = next((lk for lk in looks if lk.look_id == explicit_look), None)
+            if look is None and looks:
+                look = looks[(idx // 2) % len(looks)]
+            base_title = str(concept.get("title", f"Bar {pos}"))
+            shots.append(
+                ShotSpec(
+                    position=pos,
+                    shot_id=sid,
+                    kind=ShotKind.DUET_PERFORMANCE,
+                    backend=SynthBackend.MULTITALK_14B,
+                    framing=FramingStyle.TWO_SHOT,
+                    section=str(concept.get("section", "Hook")),
+                    look_id=look.look_id if look else "",
+                    title=base_title if "duet" in base_title.lower() else f"{base_title} (Duet)",
+                    camera_motion="Wide 35mm anamorphic two-shot dolly framing both singers side by side",
+                    environment_prompt=str(concept.get("env", "")),
+                    start_frame=int(win["sf0"]),  # type: ignore[arg-type]
+                    end_frame=int(win["ef0"]),  # type: ignore[arg-type]
+                    duration_frames=int(win["df"]),  # type: ignore[arg-type]
+                    start_sec=float(win["s0"]),  # type: ignore[arg-type]
+                    end_sec=float(win["s1"]),  # type: ignore[arg-type]
+                    duration_sec=float(win["dur"]),  # type: ignore[arg-type]
+                    lyric_text=str(win["lyric_text"]),
+                    active_vocal_ratio=float(win["active_vocal_ratio"]),  # type: ignore[arg-type]
+                    performer_slot="duet",
+                    words=list(win["words"]),  # type: ignore[arg-type]
+                )
+            )
+        elif is_dance_cut:
+            perf_slot = "feature" if (slot == "feature" and co_artist is not None) else "lead"
+            active_looks = co_looks if perf_slot == "feature" else looks
+            look = active_looks[(idx // 2) % len(active_looks)] if active_looks else None
+            preset_cfg = CHOREOGRAPHY_PRESETS.get(eff_choreo, CHOREOGRAPHY_PRESETS["hiphop_bounce"])
+            base_title = str(concept.get("title", f"Choreography {pos}"))
+            shots.append(
+                ShotSpec(
+                    position=pos,
+                    shot_id=sid,
+                    kind=ShotKind.DANCE_CHOREOGRAPHY,
+                    backend=SynthBackend.WAN_ANIMATE_14B if choreography_video_path else SynthBackend.WAN_S2V_14B,
+                    framing=FramingStyle.FULL_BODY,
+                    section=str(concept.get("section", "Chorus")),
+                    look_id=look.look_id if look else "",
+                    title=base_title,
+                    camera_motion=preset_cfg["camera"],
+                    environment_prompt=str(concept.get("env", "")),
+                    start_frame=int(win["sf0"]),  # type: ignore[arg-type]
+                    end_frame=int(win["ef0"]),  # type: ignore[arg-type]
+                    duration_frames=int(win["df"]),  # type: ignore[arg-type]
+                    start_sec=float(win["s0"]),  # type: ignore[arg-type]
+                    end_sec=float(win["s1"]),  # type: ignore[arg-type]
+                    duration_sec=float(win["dur"]),  # type: ignore[arg-type]
+                    lyric_text=str(win["lyric_text"]),
+                    active_vocal_ratio=float(win["active_vocal_ratio"]),  # type: ignore[arg-type]
+                    performer_slot=perf_slot,
+                    choreography_style=eff_choreo,
+                    driver_clip_path=choreography_video_path or None,
+                    words=list(win["words"]),  # type: ignore[arg-type]
+                )
+            )
+        elif is_vocal:
+            perf_slot = "feature" if (slot == "feature" and co_artist is not None) else "lead"
+            active_looks = co_looks if perf_slot == "feature" else looks
             framing = framings_cycle[idx % len(framings_cycle)]
-            backend = SynthBackend.INFINITETALK_14B if framing == FramingStyle.CHEST_UP else SynthBackend.WAN_S2V_14B
-            look = looks[(idx // 2) % len(looks)] if looks else None
+            backend = SynthBackend.WAN_S2V_14B
+            explicit_look = str(concept.get("look_id") or "")
+            look = next((lk for lk in active_looks if lk.look_id == explicit_look), None)
+            if look is None and active_looks:
+                look = active_looks[(idx // 2) % len(active_looks)]
             shots.append(
                 ShotSpec(
                     position=pos,
@@ -211,17 +381,18 @@ def build_beat_locked_timeline(
                     section=str(concept.get("section", "Verse")),
                     look_id=look.look_id if look else "",
                     title=str(concept.get("title", f"Bar {pos}")),
-                    camera_motion=cameras_cycle[idx % len(cameras_cycle)],
+                    camera_motion=str(concept.get("camera_motion", "Low 35mm anamorphic dolly push-in")),
                     environment_prompt=str(concept.get("env", "")),
-                    start_frame=sf0,
-                    end_frame=ef0,
-                    duration_frames=df,
-                    start_sec=s0,
-                    end_sec=s1,
-                    duration_sec=dur,
-                    lyric_text=lyric_line,
-                    active_vocal_ratio=round(voc_ratio, 3),
-                    words=shot_words,
+                    start_frame=int(win["sf0"]),  # type: ignore[arg-type]
+                    end_frame=int(win["ef0"]),  # type: ignore[arg-type]
+                    duration_frames=int(win["df"]),  # type: ignore[arg-type]
+                    start_sec=float(win["s0"]),  # type: ignore[arg-type]
+                    end_sec=float(win["s1"]),  # type: ignore[arg-type]
+                    duration_sec=float(win["dur"]),  # type: ignore[arg-type]
+                    lyric_text=str(win["lyric_text"]),
+                    active_vocal_ratio=float(win["active_vocal_ratio"]),  # type: ignore[arg-type]
+                    performer_slot=perf_slot,
+                    words=list(win["words"]),  # type: ignore[arg-type]
                 )
             )
         else:
@@ -235,19 +406,29 @@ def build_beat_locked_timeline(
                     section=str(concept.get("section", "Cutaway")),
                     look_id="",
                     title=str(concept.get("title", f"Action Cut {pos}")),
-                    camera_motion="Low dynamic tracking shot, 24mm anamorphic cinema lens",
+                    camera_motion=str(concept.get("camera_motion", "Low dynamic tracking shot, 24mm anamorphic cinema lens")),
                     environment_prompt=str(concept.get("env", "")),
-                    start_frame=sf0,
-                    end_frame=ef0,
-                    duration_frames=df,
-                    start_sec=s0,
-                    end_sec=s1,
-                    duration_sec=dur,
-                    lyric_text=lyric_line,
-                    active_vocal_ratio=round(voc_ratio, 3),
-                    words=shot_words,
+                    start_frame=int(win["sf0"]),  # type: ignore[arg-type]
+                    end_frame=int(win["ef0"]),  # type: ignore[arg-type]
+                    duration_frames=int(win["df"]),  # type: ignore[arg-type]
+                    start_sec=float(win["s0"]),  # type: ignore[arg-type]
+                    end_sec=float(win["s1"]),  # type: ignore[arg-type]
+                    duration_sec=float(win["dur"]),  # type: ignore[arg-type]
+                    lyric_text=str(win["lyric_text"]),
+                    active_vocal_ratio=float(win["active_vocal_ratio"]),  # type: ignore[arg-type]
+                    words=list(win["words"]),  # type: ignore[arg-type]
                 )
             )
+
+    if eff_choreo != "none" and len(shots) >= 2 and not any(s.kind == ShotKind.DANCE_CHOREOGRAPHY for s in shots):
+        cand_idx = next((i for i, s in enumerate(shots) if s.kind != ShotKind.DUET_PERFORMANCE), 0)
+        preset_cfg = CHOREOGRAPHY_PRESETS.get(eff_choreo, CHOREOGRAPHY_PRESETS["hiphop_bounce"])
+        shots[cand_idx].kind = ShotKind.DANCE_CHOREOGRAPHY
+        shots[cand_idx].backend = SynthBackend.WAN_ANIMATE_14B if choreography_video_path else SynthBackend.WAN_S2V_14B
+        shots[cand_idx].framing = FramingStyle.FULL_BODY
+        shots[cand_idx].choreography_style = eff_choreo
+        shots[cand_idx].driver_clip_path = choreography_video_path or None
+        shots[cand_idx].camera_motion = preset_cfg["camera"]
 
     assert sum(s.duration_frames for s in shots) == total_frames, "Frame-sum zero-drift invariant violated!"
     return bpm, total_frames, total_dur, shots

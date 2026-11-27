@@ -21,6 +21,7 @@ import numpy as np
 from barlock.audio.stems import compute_vocal_activity_curve
 from barlock.identity.vault import BiometricFaceEngine, score_beard_continuity
 from barlock.models import ArtistProfile, QAResult, ShotKind, ShotSpec
+from barlock.synthesis.choreography import score_dance_beat_sync
 
 
 class ClipQualityInspector:
@@ -31,8 +32,10 @@ class ClipQualityInspector:
         min_face_sim: float = 0.65,
         min_beard_score: float = 0.72,
         min_lip_corr: float = 0.14,
+        co_artist: Optional[ArtistProfile] = None,
     ):
         self.artist = artist
+        self.co_artist = co_artist
         self.engine = engine or BiometricFaceEngine()
         self.min_face_sim = min_face_sim
         self.min_beard_score = min_beard_score
@@ -47,15 +50,29 @@ class ClipQualityInspector:
         if artist.lower_face_signature_json and Path(artist.lower_face_signature_json).exists():
             self.ref_lower_sig = json.loads(Path(artist.lower_face_signature_json).read_text(encoding="utf-8"))
 
+        self.co_centroid: Optional[np.ndarray] = None
+        if co_artist and co_artist.full_face_centroid_npy and Path(co_artist.full_face_centroid_npy).exists():
+            cc = np.load(co_artist.full_face_centroid_npy)
+            self.co_centroid = (cc / (np.linalg.norm(cc) + 1e-12)).astype(np.float32)
+
+        self.co_lower_sig: Optional[dict] = None
+        if co_artist and co_artist.lower_face_signature_json and Path(co_artist.lower_face_signature_json).exists():
+            self.co_lower_sig = json.loads(Path(co_artist.lower_face_signature_json).read_text(encoding="utf-8"))
+
     def inspect_keyframe_bgr(
         self,
         bgr: np.ndarray,
         min_face_sim: Optional[float] = None,
         min_beard_score: Optional[float] = None,
+        target_artist: str = "lead",
     ) -> Dict[str, object]:
         """Run Gate 1 + Gate 2 directly on a candidate keyframe image in memory before saving."""
         req_face = self.min_face_sim if min_face_sim is None else min_face_sim
         req_beard = self.min_beard_score if min_beard_score is None else min_beard_score
+        prof = self.co_artist if (target_artist == "feature" and self.co_artist is not None) else self.artist
+        cent = self.co_centroid if (target_artist == "feature" and self.co_artist is not None) else self.centroid
+        ref_sig = self.co_lower_sig if (target_artist == "feature" and self.co_artist is not None) else self.ref_lower_sig
+
         info = self.engine.analyze_frame(bgr)
         if info is None:
             return {
@@ -67,22 +84,22 @@ class ClipQualityInspector:
             }
 
         reasons: List[str] = []
-        face_sim = float(np.dot(info["embedding"], self.centroid)) if self.centroid is not None else 1.0
-        if self.centroid is not None and face_sim < req_face:
+        face_sim = float(np.dot(info["embedding"], cent)) if cent is not None else 1.0
+        if cent is not None and face_sim < req_face:
             reasons.append(f"Keyframe face similarity {face_sim:.3f} < {req_face:.2f}")
 
         beard_score = (
-            score_beard_continuity(self.ref_lower_sig, info["lower_sig"])
-            if (self.ref_lower_sig is not None and self.artist.has_jawline_beard)
+            score_beard_continuity(ref_sig, info["lower_sig"])
+            if (ref_sig is not None and prof.has_jawline_beard)
             else 1.0
         )
-        if self.artist.has_jawline_beard and self.ref_lower_sig is not None and beard_score < req_beard:
+        if prof.has_jawline_beard and ref_sig is not None and beard_score < req_beard:
             reasons.append(f"Keyframe beard continuity {beard_score:.3f} < {req_beard:.2f}")
 
         hat_ok = True
-        if self.artist.require_headwear and self.artist.allowed_headwear_colors:
+        if prof.require_headwear and prof.allowed_headwear_colors:
             dom = str(info["headwear"]["dominant_color"])
-            allowed = [c.lower() for c in self.artist.allowed_headwear_colors]
+            allowed = [c.lower() for c in prof.allowed_headwear_colors]
             hat_ok = (dom in allowed) or (
                 dom == "cropped_top"
                 and (
@@ -99,6 +116,35 @@ class ClipQualityInspector:
             "beard_score": round(beard_score, 4),
             "hat_ok": hat_ok,
             "dominant_hat": info["headwear"]["dominant_color"],
+            "reasons": reasons,
+        }
+
+    def inspect_duet_keyframe_bgr(self, bgr: np.ndarray, min_face_sim: float = 0.66) -> Dict[str, object]:
+        """Verify that BOTH Lead Artist (left) and Featured Artist (right) faces are locked in a two-shot keyframe."""
+        faces = self.engine.analyze_all_faces(bgr, score_thr=0.36)
+        if len(faces) < 2:
+            return {
+                "passed": False,
+                "face_sim": -1.0,
+                "co_face_sim": -1.0,
+                "beard_score": 1.0,
+                "hat_ok": True,
+                "reasons": [f"Expected 2 duet faces in two-shot keyframe, detected {len(faces)}"],
+            }
+        left_f, right_f = faces[0], faces[-1]
+        lead_sim = float(np.dot(left_f["embedding"], self.centroid)) if self.centroid is not None else 1.0
+        co_sim = float(np.dot(right_f["embedding"], self.co_centroid)) if self.co_centroid is not None else 1.0
+        reasons: List[str] = []
+        if self.centroid is not None and lead_sim < min_face_sim:
+            reasons.append(f"Lead duet face similarity {lead_sim:.3f} < {min_face_sim:.2f}")
+        if self.co_centroid is not None and co_sim < min_face_sim:
+            reasons.append(f"Featured duet face similarity {co_sim:.3f} < {min_face_sim:.2f}")
+        return {
+            "passed": len(reasons) == 0,
+            "face_sim": round(lead_sim, 4),
+            "co_face_sim": round(co_sim, 4),
+            "beard_score": 1.0,
+            "hat_ok": True,
             "reasons": reasons,
         }
 
@@ -153,7 +199,15 @@ class ClipQualityInspector:
         sample_indices = sorted(set(int(round((total - 1) * f)) for f in (0.10, 0.30, 0.50, 0.70, 0.90)))
         step = max(1, int(round(fps / 12.5)))
 
+        is_duet = shot.kind == ShotKind.DUET_PERFORMANCE
+        is_dance = shot.kind == ShotKind.DANCE_CHOREOGRAPHY
+        is_feature = shot.performer_slot == "feature" and self.co_artist is not None
+        active_prof = self.co_artist if is_feature and self.co_artist is not None else self.artist
+        active_cent = self.co_centroid if is_feature and self.co_artist is not None else self.centroid
+        active_sig = self.co_lower_sig if is_feature and self.co_artist is not None else self.ref_lower_sig
+
         sims: List[float] = []
+        co_sims: List[float] = []
         beard_scores: List[float] = []
         hat_oks: List[bool] = []
         mouth_times: List[float] = []
@@ -169,56 +223,98 @@ class ClipQualityInspector:
             need_full = idx in sample_indices
             need_mouth = (idx % step) == 0 or (idx in bilabial_frames) or (idx in vowel_frames)
             if need_full or need_mouth:
-                info = self.engine.analyze_frame(bgr)
-                if info is not None:
-                    ap = float(info["mouth_aperture"])
-                    if (idx % step) == 0:
-                        mouth_times.append(idx / fps)
-                        mouth_vals.append(ap)
-                    if idx in bilabial_frames:
-                        bilabial_apertures.append(ap)
-                    if idx in vowel_frames:
-                        vowel_apertures.append(ap)
-                    if need_full:
-                        if self.centroid is not None:
-                            sims.append(float(np.dot(info["embedding"], self.centroid)))
-                        if self.ref_lower_sig is not None and self.artist.has_jawline_beard:
-                            beard_scores.append(score_beard_continuity(self.ref_lower_sig, info["lower_sig"]))
-                        if self.artist.require_headwear and self.artist.allowed_headwear_colors:
-                            dom = str(info["headwear"]["dominant_color"])
-                            allowed = [c.lower() for c in self.artist.allowed_headwear_colors]
-                            ok_hat = (dom in allowed) or (
-                                dom == "cropped_top"
-                                and (
-                                    ("black" in allowed and float(info["headwear"]["black_ratio"]) >= 0.22)
-                                    or ("red" in allowed and float(info["headwear"]["red_ratio"]) >= 0.16)
+                if is_duet:
+                    faces = self.engine.analyze_all_faces(bgr, score_thr=0.35)
+                    if faces:
+                        ap = max(float(f["mouth_aperture"]) for f in faces)
+                        if (idx % step) == 0:
+                            mouth_times.append(idx / fps)
+                            mouth_vals.append(ap)
+                        if idx in bilabial_frames:
+                            bilabial_apertures.append(min(float(f["mouth_aperture"]) for f in faces))
+                        if idx in vowel_frames:
+                            vowel_apertures.append(ap)
+                        if need_full:
+                            if self.centroid is not None:
+                                sims.append(float(np.dot(faces[0]["embedding"], self.centroid)))
+                            if len(faces) >= 2 and self.co_centroid is not None:
+                                co_sims.append(float(np.dot(faces[-1]["embedding"], self.co_centroid)))
+                else:
+                    info = self.engine.analyze_frame(bgr)
+                    if info is not None:
+                        ap = float(info["mouth_aperture"])
+                        if (idx % step) == 0:
+                            mouth_times.append(idx / fps)
+                            mouth_vals.append(ap)
+                        if idx in bilabial_frames:
+                            bilabial_apertures.append(ap)
+                        if idx in vowel_frames:
+                            vowel_apertures.append(ap)
+                        if need_full:
+                            if active_cent is not None:
+                                sims.append(float(np.dot(info["embedding"], active_cent)))
+                            if active_sig is not None and active_prof.has_jawline_beard and not is_dance:
+                                beard_scores.append(score_beard_continuity(active_sig, info["lower_sig"]))
+                            if active_prof.require_headwear and active_prof.allowed_headwear_colors:
+                                dom = str(info["headwear"]["dominant_color"])
+                                allowed = [c.lower() for c in active_prof.allowed_headwear_colors]
+                                ok_hat = (dom in allowed) or (
+                                    dom == "cropped_top"
+                                    and (
+                                        ("black" in allowed and float(info["headwear"]["black_ratio"]) >= 0.22)
+                                        or ("red" in allowed and float(info["headwear"]["red_ratio"]) >= 0.16)
+                                    )
                                 )
-                            )
-                            hat_oks.append(ok_hat)
+                                hat_oks.append(ok_hat)
             idx += 1
         cap.release()
 
+        req_face_sim = min(self.min_face_sim, 0.56) if is_dance else self.min_face_sim
         reasons: List[str] = []
-        if not sims and self.centroid is not None:
+        if not sims and active_cent is not None:
             reasons.append("No recognizable face detected across sampled frames")
             min_sim, mean_sim = -1.0, -1.0
         else:
             min_sim = round(float(np.percentile(sims, 20) if len(sims) >= 4 else min(sims)), 4) if sims else 1.0
             mean_sim = round(float(np.mean(sims)), 4) if sims else 1.0
-            if self.centroid is not None and min_sim < self.min_face_sim:
-                reasons.append(f"Face similarity dropped to {min_sim:.3f} (minimum required {self.min_face_sim:.2f})")
+            if active_cent is not None and min_sim < req_face_sim:
+                reasons.append(f"Face similarity dropped to {min_sim:.3f} (minimum required {req_face_sim:.2f})")
 
-        beard_min = round(float(np.median(beard_scores)), 4) if beard_scores else (0.0 if self.artist.has_jawline_beard else 1.0)
-        if self.artist.has_jawline_beard and self.ref_lower_sig is not None and beard_min < self.min_beard_score:
+        co_sim_val = 1.0
+        if is_duet and self.co_centroid is not None:
+            if not co_sims:
+                co_sim_val = -1.0
+                reasons.append("Second duet vocalist face missing in two-shot frames")
+            else:
+                co_sim_val = round(float(np.percentile(co_sims, 20) if len(co_sims) >= 4 else min(co_sims)), 4)
+                if co_sim_val < min(self.min_face_sim, 0.60):
+                    reasons.append(f"Featured duet artist face similarity dropped to {co_sim_val:.3f}")
+
+        beard_min = (
+            1.0
+            if (is_duet or is_dance)
+            else (round(float(np.median(beard_scores)), 4) if beard_scores else (0.0 if active_prof.has_jawline_beard else 1.0))
+        )
+        if not is_duet and not is_dance and active_prof.has_jawline_beard and active_sig is not None and beard_min < self.min_beard_score:
             reasons.append(f"Jawline chinstrap beard continuity failed ({beard_min:.3f} < {self.min_beard_score:.2f})")
 
-        hat_ok = (sum(hat_oks) >= max(1, int(len(hat_oks) * 0.6))) if hat_oks else (not self.artist.require_headwear)
-        if self.artist.require_headwear and not hat_ok:
-            reasons.append(f"Headwear color rule violated (expected {self.artist.allowed_headwear_colors})")
+        hat_ok = (
+            True
+            if is_duet
+            else ((sum(hat_oks) >= max(1, int(len(hat_oks) * 0.6))) if hat_oks else (not active_prof.require_headwear))
+        )
+        if not is_duet and active_prof.require_headwear and not hat_ok:
+            reasons.append(f"Headwear color rule violated (expected {active_prof.allowed_headwear_colors})")
+
+        dance_sync = 1.0
+        if is_dance:
+            dance_sync = score_dance_beat_sync(clip_mp4_path, dry_vocal_16k_path, shot.start_sec, shot.duration_sec)
+            if dance_sync < 0.42:
+                reasons.append(f"Full-body dance movement out of sync or static ({dance_sync:.2f} < 0.42)")
 
         # Phoneme-level bilabial closure score (`open_vowel` aperture vs `bilabial_closure` M/B/P aperture)
         bilabial_score = 1.0
-        if len(bilabial_apertures) >= 2 and len(vowel_apertures) >= 2:
+        if not is_dance and len(bilabial_apertures) >= 2 and len(vowel_apertures) >= 2:
             b_med = float(np.percentile(bilabial_apertures, 40))
             v_med = float(np.percentile(vowel_apertures, 75))
             diff = v_med - b_med
@@ -229,7 +325,7 @@ class ClipQualityInspector:
         # Correlate optical mouth-aperture dynamics against dry vocal activity in `[shot.start_sec, shot.end_sec]`
         lip_corr = 0.5
         stillness = 1.0
-        if dry_vocal_16k_path and Path(dry_vocal_16k_path).exists() and len(mouth_vals) >= 6:
+        if not is_dance and dry_vocal_16k_path and Path(dry_vocal_16k_path).exists() and len(mouth_vals) >= 6:
             wav, _ = librosa.load(
                 dry_vocal_16k_path,
                 sr=16000,
@@ -284,10 +380,12 @@ class ClipQualityInspector:
             passed=(len(reasons) == 0),
             face_min_similarity=min_sim,
             face_mean_similarity=mean_sim,
+            co_artist_face_similarity=co_sim_val,
             beard_continuity_score=beard_min,
             headwear_color_ok=hat_ok,
             lip_vocal_correlation=round(lip_corr, 4),
             bilabial_closure_score=bilabial_score,
+            dance_beat_sync_score=dance_sync,
             silent_mouth_stillness=stillness,
             failure_reasons=reasons,
         )

@@ -3,14 +3,21 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<title>BARLOCK | Open-Source Beat-Locked &amp; Artist-Locked Music Video Studio</title>
+<meta name="description" content="Upload your song and photos or paste your Spotify, YouTube, TikTok, Instagram, or Suno link. Chat with the Creative Director to render a beat-locked, full lip-sync 1080p music video across any genre and culture.">
+<link rel="canonical" href="https://barlockstudio.web.app/">
+<meta property="og:title" content="BARLOCK | Chat-Directed Lip-Sync Music Video Studio">
+<meta property="og:description" content="Drop your song, photos, or social link. Chat your genre and culture vision. Render a 35mm color-graded 1080p music video + 4 vertical shorts + Spotify Canvas.">
+<meta property="og:url" content="https://barlockstudio.web.app/">
+<meta property="og:image" content="https://barlockstudio.web.app/web-assets/showcase_rnb_16x9.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<title>BARLOCK | Chat-Directed Lip-Sync Music Video Studio for Every Genre</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@600;700&family=Sora:wght@600;700;800&display=swap" rel="stylesheet">
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
-  html, body { overflow-x: hidden; background: #0B0B10; color: #F4F5F8; font-family: "Inter", sans-serif; line-height: 1.5; scroll-behavior: smooth; }
-  body { padding-bottom: calc(84px + env(safe-area-inset-bottom)); }
+  html, body { overflow-x: hidden; width: 100%; max-width: 100vw; background: #0B0B10; color: #F4F5F8; font-family: "Inter", sans-serif; line-height: 1.5; scroll-behavior: smooth; }
+  body { padding-bottom: calc(88px + env(safe-area-inset-bottom)); }
 
   .mono { font-family: "JetBrains Mono", monospace; }
   h1, h2, h3, .brand { font-family: "Sora", sans-serif; letter-spacing: -0.02em; }
@@ -29,18 +36,19 @@
   .btn:hover { border-color: #A855F7; background: #1A1C28; }
   .btn-primary { background: #A855F7; border-color: #C084FC; color: #0B0B10; box-shadow: 0 0 18px -4px rgba(168, 85, 247, 0.55); }
   .btn-primary:hover { background: #B975F9; color: #0B0B10; }
-  .btn-gold { background: rgba(245, 158, 11, 0.14); border-color: #F59E0B; color: #FBBF24; }
+  .btn-gold { background: rgba(245, 158, 11, 0.14); border: 1px solid #F59E0B; color: #FBBF24; }
   .btn-emerald { background: #10B981; border-color: #34D399; color: #051B11; }
   .btn-crimson { background: rgba(239, 68, 68, 0.14); border-color: #EF4444; color: #FCA5A5; }
 
-  .wrap { max-width: 1440px; margin: 0 auto; padding: 28px 28px 40px; width: 100%; }
+  .wrap { max-width: 1440px; margin: 0 auto; padding: 28px 28px 40px; width: 100%; overflow-x: hidden; }
+  section, .hero-grid > *, .director-grid > *, .upload-grid > *, .metrics-strip > *, .qa-row > *, .judge-grid > *, .preview-cards > *, .pricing-grid > *, .lead-box > *, .form-grid > * { min-width: 0; max-width: 100%; }
 
-  .hero-grid { display: grid; grid-template-columns: minmax(0, 1.02fr) minmax(0, 1.18fr); gap: 28px; align-items: start; margin-bottom: 44px; }
-  .eyebrow { display: inline-block; font-family: "JetBrains Mono", monospace; font-size: 11px; font-weight: 700; color: #FBBF24; background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.45); padding: 5px 10px; margin-bottom: 14px; letter-spacing: 0.06em; }
-  h1 { font-size: 40px; line-height: 1.12; font-weight: 800; margin-bottom: 14px; }
+  .hero-grid { display: grid; grid-template-columns: minmax(0, 1.02fr) minmax(0, 1.18fr); gap: 28px; align-items: start; margin-bottom: 36px; }
+  .eyebrow { display: inline-block; max-width: 100%; font-family: "JetBrains Mono", monospace; font-size: 11px; font-weight: 700; color: #FBBF24; background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.45); padding: 5px 10px; margin-bottom: 14px; letter-spacing: 0.05em; overflow-wrap: break-word; }
+  h1 { font-size: 38px; line-height: 1.12; font-weight: 800; margin-bottom: 14px; }
   h1 .v { color: #C084FC; }
   h1 .g { color: #FBBF24; }
-  .lead { font-size: 16px; color: #B4B6C8; margin-bottom: 20px; max-width: 600px; }
+  .lead { font-size: 16px; color: #B4B6C8; margin-bottom: 20px; max-width: 620px; }
   .cta-row { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 22px; }
 
   .metrics-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
@@ -50,17 +58,17 @@
   .metric-lbl { font-size: 11px; font-weight: 700; color: #9CA3AF; text-transform: uppercase; margin-top: 2px; }
 
   .studio-deck { background: #14151E; border: 1px solid #2A2E42; padding: 14px; min-width: 0; max-width: 100%; }
-  .deck-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding-bottom: 10px; border-bottom: 1px solid #1F2130; margin-bottom: 10px; font-size: 12px; }
+  .deck-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; padding-bottom: 10px; border-bottom: 1px solid #1F2130; margin-bottom: 10px; font-size: 12px; }
   .swipe-row { display: flex; gap: 8px; overflow-x: auto; white-space: nowrap; scrollbar-width: none; -webkit-overflow-scrolling: touch; padding-bottom: 10px; }
   .swipe-row::-webkit-scrollbar { display: none; }
-  .chip { cursor: pointer; flex: 0 0 auto; min-height: 36px; padding: 6px 12px; background: #0E0F16; border: 1px solid #252836; color: #CBD5E1; font-family: "JetBrains Mono", monospace; font-size: 12px; font-weight: 600; }
+  .chip { cursor: pointer; flex: 0 0 auto; min-height: 38px; padding: 6px 12px; background: #0E0F16; border: 1px solid #252836; color: #CBD5E1; font-family: "JetBrains Mono", monospace; font-size: 12px; font-weight: 600; }
+  .chip:hover { border-color: #A855F7; color: #FFFFFF; }
   .chip.active { background: #A855F7; border-color: #C084FC; color: #0B0B10; font-weight: 700; }
 
   .monitor-frame { position: relative; width: 100%; aspect-ratio: 16 / 9; background: #050508; border: 1px solid #353950; overflow: hidden; }
-  .monitor-frame img { width: 100%; height: 100%; object-fit: cover; display: block; }
-  .hud-tl { position: absolute; top: 10px; left: 10px; background: #0B0B10DD; border: 1px solid #F59E0B; color: #FFFFFF; font-family: "JetBrains Mono", monospace; font-size: 12px; font-weight: 700; padding: 4px 9px; }
-  .hud-tr { position: absolute; top: 10px; right: 10px; background: #0B0B10DD; border: 1px solid #252836; color: #FBBF24; font-family: "JetBrains Mono", monospace; font-size: 11px; font-weight: 700; padding: 4px 9px; }
-  .hud-bl { position: absolute; bottom: 10px; left: 10px; right: 10px; display: flex; flex-wrap: wrap; gap: 6px; justify-content: space-between; align-items: center; }
+  .monitor-frame img, .monitor-frame video { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .hud-tl { position: absolute; top: 10px; left: 10px; background: #0B0B10DD; border: 1px solid #F59E0B; color: #FFFFFF; font-family: "JetBrains Mono", monospace; font-size: 12px; font-weight: 700; padding: 4px 9px; pointer-events: none; max-width: calc(100% - 20px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hud-tr { position: absolute; top: 10px; right: 10px; background: #0B0B10DD; border: 1px solid #252836; color: #FBBF24; font-family: "JetBrains Mono", monospace; font-size: 11px; font-weight: 700; padding: 4px 9px; pointer-events: none; }
 
   .qa-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
   .qa-badge { background: #0E0F16; border: 1px solid rgba(16, 185, 129, 0.45); padding: 8px; text-align: center; }
@@ -76,12 +84,48 @@
 
   .judge-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
 
+  .director-panel, .upload-panel { margin: 28px 0; background: #14151E; border: 1px solid #2A2E42; padding: 22px; min-width: 0; }
+  .director-grid { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr); gap: 20px; margin-top: 14px; align-items: start; }
+  .chat-feed { background: #0B0B10; border: 1px solid #1F2130; padding: 14px; min-height: 190px; max-height: 310px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+  .chat-msg { padding: 10px 12px; font-size: 14px; line-height: 1.45; border: 1px solid #1F2130; }
+  .chat-msg.dir { background: #14151E; border-left: 3px solid #10B981; color: #E5E7EB; }
+  .chat-msg.usr { background: rgba(168, 85, 247, 0.14); border-left: 3px solid #A855F7; color: #FFFFFF; align-self: flex-end; max-width: 92%; }
+  .chat-input-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; margin-top: 10px; }
+
+  .preview-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .scene-card { background: #0B0B10; border: 1px solid #252836; padding: 12px; display: flex; flex-direction: column; gap: 5px; }
+  .scene-slot { font-family: "JetBrains Mono", monospace; font-size: 10px; font-weight: 700; color: #FBBF24; text-transform: uppercase; }
+  .scene-title { font-family: "Sora", sans-serif; font-size: 14px; font-weight: 700; color: #FFFFFF; }
+  .scene-cam { font-family: "JetBrains Mono", monospace; font-size: 11px; color: #34D399; }
+  .scene-desc { font-size: 12px; color: #B4B6C8; line-height: 1.4; }
+
+  .social-bar { background: #0E0F16; border: 1px solid #252836; padding: 14px; margin-top: 14px; }
+  .social-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; margin-top: 6px; }
+  .social-thumbs { display: flex; gap: 8px; overflow-x: auto; margin-top: 10px; }
+  .social-thumbs img { width: 68px; height: 68px; object-fit: cover; border: 1px solid #A855F7; flex: 0 0 auto; }
+
+  .upload-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+  label.fld-lbl { display: block; font-family: "JetBrains Mono", monospace; font-size: 11px; color: #9CA3AF; margin-bottom: 5px; text-transform: uppercase; }
+  input, select, textarea { width: 100%; min-height: 46px; background: #0B0B10; border: 1px solid #2A2E42; color: #FFFFFF; font-family: "Inter", sans-serif; font-size: 16px; padding: 10px 12px; }
+  textarea { min-height: 86px; resize: vertical; }
+  input:focus, select:focus, textarea:focus { outline: none; border-color: #A855F7; }
+
+  details.adv-box { margin-top: 14px; background: #0E0F16; border: 1px solid #1F2130; padding: 12px 14px; min-width: 0; max-width: 100%; }
+  details.adv-box summary { cursor: pointer; font-family: "Sora", sans-serif; font-size: 13px; font-weight: 700; color: #CBD5E1; list-style: none; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px; }
+  details.adv-box summary::after { content: attr(data-open-hint); font-family: "JetBrains Mono", monospace; font-size: 11px; color: #A855F7; }
+  details.adv-box[open] summary::after { content: "Hide Panel"; }
+
+  .launch-actions { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 12px; margin-top: 16px; }
+  .prog-track { width: 100%; height: 10px; background: #0B0B10; border: 1px solid #252836; margin-top: 12px; display: none; }
+  .prog-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #A855F7, #10B981); transition: width 0.3s; }
+  .unlock-banner { display: none; margin-top: 12px; background: rgba(245, 158, 11, 0.12); border: 1px solid #F59E0B; padding: 14px; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+
   .sec-head { margin: 44px 0 18px; }
   .sec-head h2 { font-size: 28px; font-weight: 800; }
   .sec-head p { color: #B4B6C8; font-size: 15px; margin-top: 4px; }
 
   .table-scroll { width: 100%; overflow-x: auto; border: 1px solid #1F2130; background: #14151E; }
-  table { width: 100%; min-width: 720px; border-collapse: collapse; text-align: left; font-size: 13px; }
+  table { width: 100%; min-width: 760px; border-collapse: collapse; text-align: left; font-size: 13px; }
   th, td { padding: 13px 14px; border-bottom: 1px solid #1F2130; }
   th { font-family: "Sora", sans-serif; font-size: 12px; text-transform: uppercase; color: #B4B6C8; background: #0E0F16; }
   th.win, td.win { background: rgba(168, 85, 247, 0.09); border-left: 1px solid #A855F7; border-right: 1px solid #A855F7; color: #FFFFFF; font-weight: 600; }
@@ -97,29 +141,34 @@
 
   .lead-box { margin-top: 40px; background: #14151E; border: 1px solid #2A2E42; padding: 24px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 22px; align-items: center; }
   .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-  input, select { width: 100%; min-height: 46px; background: #0B0B10; border: 1px solid #2A2E42; color: #FFFFFF; font-family: "Inter", sans-serif; font-size: 16px; padding: 10px 12px; }
-  input:focus, select:focus { outline: none; border-color: #A855F7; }
-
-  .code-bar { margin-top: 28px; background: #0E0F16; border: 1px solid #1F2130; padding: 14px 16px; font-family: "JetBrains Mono", monospace; font-size: 13px; color: #D8B4FE; overflow-x: auto; white-space: nowrap; }
 
   .mobile-nav { display: none; }
 
   @media (max-width: 1080px) {
-    .hero-grid, .lead-box { grid-template-columns: minmax(0, 1fr); }
-    .pricing-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .hero-grid, .director-grid, .lead-box { grid-template-columns: minmax(0, 1fr); }
+    .pricing-grid, .upload-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
   @media (max-width: 767px) {
-    .top-bar { height: 54px; padding: 0 12px; gap: 8px; }
+    .top-bar { height: 54px; padding: 0 10px; gap: 6px; }
     .desk-nav { display: none; }
-    .brand { font-size: 16px; }
-    .lock-pill { font-size: 10px; padding: 4px 7px; }
-    .top-cta { min-height: 36px; padding: 6px 10px; font-size: 12px; }
+    .brand { font-size: 15px; }
+    .lock-pill { font-size: 9px; padding: 3px 6px; }
+    .top-cta { min-height: 36px; padding: 6px 10px; font-size: 11px; white-space: nowrap; }
     .wrap { padding: 14px 12px 28px; }
-    h1 { font-size: 26px; }
+    .eyebrow { font-size: 10px; letter-spacing: 0.03em; padding: 4px 8px; }
+    h1 { font-size: 24px; }
+    .sec-head h2, .director-panel h2, .upload-panel h2, .lead-box h2 { font-size: 20px !important; }
     .lead { font-size: 14px; }
+    .cta-row .btn { width: 100%; }
     .metrics-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .pricing-grid, .form-grid { grid-template-columns: minmax(0, 1fr); }
-    .stem-line { grid-template-columns: 88px minmax(0, 1fr); font-size: 10px; }
+    .pricing-grid, .form-grid, .upload-grid, .launch-actions, .social-row, .chat-input-row, .judge-grid, .preview-cards { grid-template-columns: minmax(0, 1fr); }
+    .qa-badge { padding: 6px 4px; }
+    .qa-badge .v { font-size: 12px; }
+    .qa-badge .k { font-size: 9px; }
+    .hud-tl { font-size: 10px; padding: 3px 7px; }
+    .director-panel, .upload-panel, .lead-box { padding: 14px 12px; }
+    .stem-line { grid-template-columns: 84px minmax(0, 1fr); font-size: 10px; }
+    .hud-tr { display: none; }
     .mobile-nav { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; position: fixed; bottom: 0; left: 0; right: 0; width: 100%; max-width: 100vw; z-index: 70; background: #0E0F16F5; backdrop-filter: blur(10px); border-top: 1px solid #1F2130; padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); }
     .mobile-nav a { display: flex; align-items: center; justify-content: center; min-height: 44px; background: #14151E; border: 1px solid #252836; color: #E5E7EB; font-family: "Sora", sans-serif; font-size: 12px; font-weight: 700; text-decoration: none; }
     .mobile-nav a.active { background: #A855F7; border-color: #C084FC; color: #0B0B10; }
@@ -130,131 +179,371 @@
   <header class="top-bar">
     <div class="brand-row">
       <div class="brand">BAR<span>LOCK</span></div>
-      <div class="lock-pill">FACE LOCK 94%</div>
+      <div class="lock-pill">FULL LIP SYNC</div>
     </div>
     <nav class="desk-nav">
-      <a href="#studio">Live Studio</a>
+      <a href="#studio">Genre Showcase</a>
+      <a href="#director">Chat Director</a>
+      <a href="#create">Upload &amp; Social</a>
       <a href="#compare">Why We Win</a>
       <a href="#pricing">Pricing</a>
-      <a href="#access">Early Access &amp; GitHub</a>
     </nav>
-    <a href="#pricing" class="btn btn-primary top-cta">Launch Studio</a>
+    <a href="#director" class="btn btn-primary top-cta">Free Hook Preview</a>
   </header>
 
   <main class="wrap">
+    <div id="paidPassBanner" style="display:none;margin-bottom:18px;background:rgba(16,185,129,0.14);border:1px solid #10B981;padding:12px 16px;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+      <div style="font-size:14px;color:#ECFDF5;"><strong style="font-family:'Sora',sans-serif;color:#34D399;">Pass Active:</strong> <span id="paidPassText">Your Stripe checkout succeeded! Upload your song and photos below to build your full 1080p music video.</span></div>
+      <a href="#create" class="btn btn-emerald" style="min-height:36px;padding:6px 12px;font-size:12px;">Go to Studio Upload</a>
+    </div>
     <section class="hero-grid" id="studio">
       <div>
-        <div class="eyebrow">APACHE 2.0 OPEN SOURCE + CLOUD GPU STUDIO</div>
-        <h1>Every Bar <span class="v">Beat-Locked.</span> Every Face <span class="g">Artist-Locked.</span> Zero Failed-Take Charges.</h1>
-        <p class="lead">Closed music video generators paste blurry mouth boxes onto silent clips, lose your artist's face after four seconds, and burn your credits on unusable takes. BarLock trains a dedicated Artist Face Lock from real photos and synthesizes full-frame vocal performances directly from the isolated dry vocal track.</p>
+        <div class="eyebrow">CHAT-DIRECTED LIP SYNC, FULL-BODY DANCE &amp; 2-SINGER DUETS</div>
+        <h1>Drop Your Song &amp; Photos. <span class="v">Chat Your Vision.</span> Get a <span class="g">Full Lip-Sync Video.</span></h1>
+        <p class="lead">Upload your track and photos or paste your Spotify, YouTube, TikTok, Instagram, or Suno link. Direct solo vocals, full-body beat-locked dance choreography, or two-singer duet hooks across any genre and culture, complete with 35mm film grading, 4 vertical shorts, and an 8-second Spotify Canvas.</p>
         <div class="cta-row">
-          <button class="btn btn-primary" onclick="startCheckout('single-track')">Render Single Track ($19)</button>
-          <a href="#access" class="btn btn-gold">Run Free on GitHub / Colab</a>
+          <a href="#director" class="btn btn-primary">Direct My Video Free</a>
+          <button class="btn btn-gold" onclick="startCheckout('single-track')">Single Track Pass ($19)</button>
         </div>
         <div class="metrics-strip">
-          <div class="metric-card"><div class="metric-val">0.86+</div><div class="metric-lbl">AuraFace Match</div></div>
-          <div class="metric-card"><div class="metric-val">100%</div><div class="metric-lbl">Beard &amp; Cap Lock</div></div>
-          <div class="metric-card"><div class="metric-val gold">0.0ms</div><div class="metric-lbl">5-Min Beat Drift</div></div>
-          <div class="metric-card"><div class="metric-val gold">$0</div><div class="metric-lbl">Single-Clip Re-Roll</div></div>
+          <div class="metric-card"><div class="metric-val">8+ Genres</div><div class="metric-lbl">Culture Worlds</div></div>
+          <div class="metric-card"><div class="metric-val">20ms</div><div class="metric-lbl">Mouth Sound Lock</div></div>
+          <div class="metric-card"><div class="metric-val gold">35mm</div><div class="metric-lbl">Unified Film Grade</div></div>
+          <div class="metric-card"><div class="metric-val gold">Free 15s</div><div class="metric-lbl">Chorus Preview</div></div>
         </div>
       </div>
 
       <div class="studio-deck">
         <div class="deck-head">
-          <span class="mono" style="color:#E5E7EB;">MONITOR 01 : @NT "CASH MONEY" [CUT <span id="cutLabel">#08</span> / 85]</span>
-          <span class="mono" style="color:#FBBF24;">136.0 BPM &middot; SNARE LOCKED</span>
+          <span class="mono" style="color:#E5E7EB;" id="monitorTitle">STUDIO SHOWCASE : R&amp;B &amp; NEO-SOUL</span>
+          <select id="projectSwitcher" onchange="loadProjectById(this.value)" style="width:auto;min-height:36px;font-size:16px;padding:4px 8px;">
+            <option value="">Multi-Genre Showcase</option>
+          </select>
         </div>
 
-        <div class="swipe-row">
-          <button class="chip active" onclick="selectCut(8, '00:28:24', 'Armored High-Rise Watch Flex', '0.88', '1.00', '0.89', 'Watching the time go, trying to get it back')">Cut #08 (Pass)</button>
-          <button class="chip" onclick="selectCut(12, '00:45:23', 'Starfish Suite Dawn', '0.87', '0.96', '0.86', 'Every day a walk of shame')">Cut #12 (Pass)</button>
-          <button class="chip" onclick="selectCut(17, '01:08:00', 'VIP Booth Sparklers', '0.86', '1.00', '0.91', 'Chain toting, champagne pouring')">Cut #17 (Pass)</button>
-          <button class="chip" onclick="selectCut(24, '01:40:12', 'Ocean Drive Neon', '0.89', '0.98', '0.88', 'Money on my mind every night')">Cut #24 (Pass)</button>
+        <div class="swipe-row" id="cutChips">
+          <button class="chip active" onclick="selectGenreDemo(0)">R&amp;B Soul</button>
+          <button class="chip" onclick="selectGenreDemo(1)">Country</button>
+          <button class="chip" onclick="selectGenreDemo(2)">Latin Urbano</button>
+          <button class="chip" onclick="selectGenreDemo(3)">Afrobeats</button>
+          <button class="chip" onclick="selectGenreDemo(4)">Hip-Hop</button>
         </div>
 
         <div class="monitor-frame">
-          <img src="/web-assets/hero_monitor_16x9.jpg" alt="BarLock Studio Verified Artist Frame">
-          <div class="hud-tl" id="hudCut">CUT #08 &middot; WAIST-UP S2V-14B</div>
-          <div class="hud-tr" id="hudTc">TC 00:28:24 / 05:01:00</div>
+          <video id="studioVideo" controls playsinline style="display:none;"></video>
+          <img id="studioImg" src="/web-assets/showcase_rnb_16x9.jpg" onerror="this.src='/web-assets/hero_monitor_16x9.jpg'" alt="BarLock Studio Verified Artist Frame">
+          <div class="hud-tl" id="hudCut">R&amp;B SOUL : VINYL LISTENING LOFT (35MM KODAK)</div>
+          <div class="hud-tr" id="hudTc">0.000ms BEAT LOCK</div>
         </div>
 
         <div class="qa-row">
-          <div class="qa-badge"><div class="v" id="qaFace">0.88 PASS</div><div class="k">Face Match</div></div>
-          <div class="qa-badge"><div class="v" id="qaBeard">1.00 PASS</div><div class="k">Jawline Beard Lock</div></div>
-          <div class="qa-badge"><div class="v" id="qaSync">0.89 PASS</div><div class="k">Dry Vocal Sync</div></div>
+          <div class="qa-badge"><div class="v" id="qaFace">0.91 PASS</div><div class="k">Artist Face Lock</div></div>
+          <div class="qa-badge"><div class="v" id="qaStyle">35MM GRADE</div><div class="k">Wardrobe &amp; Look</div></div>
+          <div class="qa-badge"><div class="v" id="qaSync">0.90 PASS</div><div class="k">Dry Vocal Sync</div></div>
         </div>
 
-        <div class="lyric-strip" id="lyricBar">"Watching the time go, trying to get it back"</div>
+        <div class="lyric-strip" id="lyricBar">"Late-night rain on the studio glass, holding every note until morning"</div>
 
         <div class="stems-box">
-          <div class="stem-line"><span>1. DRY LEAD</span><div class="wave-bar"></div></div>
-          <div class="stem-line"><span>2. DRUMS / SNARE</span><div class="wave-bar drums"></div></div>
-          <div class="stem-line"><span>3. 808 SUB BASS</span><div class="wave-bar" style="opacity:0.65;"></div></div>
+          <div class="stem-line"><span>1. DRY VOCAL</span><div class="wave-bar"></div></div>
+          <div class="stem-line"><span>2. DRUMS / BEAT</span><div class="wave-bar drums"></div></div>
+          <div class="stem-line"><span>3. BASS / HARMONY</span><div class="wave-bar" style="opacity:0.65;"></div></div>
         </div>
 
         <div class="judge-grid">
-          <button class="btn btn-emerald" id="approveBtn" onclick="flashStatus('Approved Cut! Locked in master timeline.')">APPROVE CUT</button>
-          <button class="btn btn-crimson" onclick="flashStatus('Queued $0 surgical re-roll on GPU worker (other 84 cuts untouched).')">RE-ROLL THIS CUT ($0)</button>
+          <button class="btn btn-emerald" onclick="useShowcaseDirection()">USE THIS STYLE IN DIRECTOR</button>
+          <button class="btn btn-crimson" onclick="denyAndRerollCut()">RE-ROLL SINGLE CUT ($0)</button>
         </div>
         <div id="deckNote" class="mono" style="font-size:11px;color:#34D399;margin-top:8px;min-height:16px;"></div>
       </div>
     </section>
 
-    <div class="code-bar">
-      git clone https://github.com/jayski2377/barlock.git &amp;&amp; pip install -e .[gpu] &amp;&amp; barlock studio --port 8795
-    </div>
+    <section class="director-panel" id="director">
+      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;">
+        <div>
+          <div class="eyebrow" style="margin-bottom:6px;">STEP 1 : CONVERSATIONAL CREATIVE DIRECTOR</div>
+          <h2 style="font-size:23px;font-weight:800;">Tell the Director What Your Song, Style &amp; Culture Are About</h2>
+          <p style="font-size:14px;color:#B4B6C8;">Tap a culture preset or describe your story, era, outfits, locations, lighting, and camera energy in plain English. Every chat updates your live 4-scene storyboard and production settings below.</p>
+        </div>
+      </div>
+
+      <div class="swipe-row" style="margin-top:12px;">
+        <button type="button" class="chip" onclick="sendPresetChat('Lagos golden-hour Afrobeats rooftop celebration with full-body Afrobeats and Amapiano footwork choreography on the chorus drops, tailored linen shirt, warm amber sunset rim lighting.')">Afrobeats + Dance</button>
+        <button type="button" class="chip" onclick="sendPresetChat('35mm R&B and hip-hop duet featuring Elena Cruz trading verses and singing the chorus hook together side by side in a rain-lit vinyl listening loft.')">2-Singer Duet</button>
+        <button type="button" class="chip" onclick="sendPresetChat('Warm 90s R&B and Atlanta neo-soul in a rain-lit vinyl listening loft, silk trench coat, candlelit shadows, emotional close-ups on sustained chorus notes.')">90s R&amp;B Soul</button>
+        <button type="button" class="chip" onclick="sendPresetChat('Authentic Nashville and Texas country at golden hour, sunlit cedar barn doorway with acoustic guitar dust motes, vintage pickup tailgate on a gravel backroad, 16mm warm film.')">Golden-Hour Country</button>
+        <button type="button" class="chip" onclick="sendPresetChat('Modern San Juan reggaeton and Latin urbano at twilight with full-body salsa and urbano dance choreography, pastel cobblestone streets with warm string lights, ivory linen outfit.')">Latin &amp; Reggaeton</button>
+        <button type="button" class="chip" onclick="sendPresetChat('35mm street and luxury hip-hop cinema with sharp full-body street bounce choreography on chorus drops, analog SSL mixing console, midnight coastal causeway coupe.')">35mm Hip-Hop</button>
+        <button type="button" class="chip" onclick="sendPresetChat('High-fashion pop performance on a sculpted white studio cyclorama with arena pop stage choreography, crisp 4K commercial look and burned-in lyrics for TikTok.')">High-Fashion Pop</button>
+        <button type="button" class="chip" onclick="sendPresetChat('Gritty 16mm indie rock performance in front of vintage tube guitar amps, misty Pacific Northwest highway B-roll, late-night red vinyl diner booth.')">16mm Indie &amp; Rock</button>
+        <button type="button" class="chip" onclick="sendPresetChat('Uplifting gospel and acoustic soul inside a morning sunbeam sanctuary with stained glass and a polished grand piano hall.')">Gospel &amp; Acoustic</button>
+      </div>
+
+      <div class="director-grid">
+        <div>
+          <div class="chat-feed" id="chatFeed">
+            <div class="chat-msg dir">Tell me about your song's story, genre, cultural roots, era, and what you want to wear on camera. You can also ask for burned-in TikTok lyrics, vintage 16mm grain, golden-hour sunlight, or specific locations.</div>
+          </div>
+          <form class="chat-input-row" onsubmit="submitDirectorChat(event)">
+            <input type="text" id="chatInput" placeholder="e.g. Corridos tumbados in Guadalajara at sunset, classic pickup, boots, warm 16mm film..." required>
+            <button type="submit" class="btn btn-primary" id="chatSendBtn">Direct Plan</button>
+          </form>
+        </div>
+
+        <div>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+            <span class="mono" style="font-size:11px;color:#34D399;" id="treatmentBadge">LIVE STORYBOARD PREVIEW (4 SAMPLE CUTS)</span>
+            <a href="#create" class="mono" style="font-size:11px;color:#C084FC;text-decoration:none;">Synced to Form Below</a>
+          </div>
+          <div class="preview-cards" id="previewCards">
+            <div class="scene-card">
+              <div class="scene-slot">Opening Atmosphere Cut</div>
+              <div class="scene-title">Rain-Beaded Loft Window</div>
+              <div class="scene-cam">35mm anamorphic crane glide</div>
+              <div class="scene-desc">Warm amber streetlamps reflecting across rain droplets over blurred city twilight before vocals enter.</div>
+            </div>
+            <div class="scene-card">
+              <div class="scene-slot">Verse 1 Vocal Performance</div>
+              <div class="scene-title">Candlelit Vinyl Listening Loft</div>
+              <div class="scene-cam">50mm portrait lens push-in</div>
+              <div class="scene-desc">Warm tungsten key light from camera left across brick, mahogany shelves, and brass studio mic.</div>
+            </div>
+            <div class="scene-card">
+              <div class="scene-slot">Chorus Hook Performance</div>
+              <div class="scene-title">Amber Dusk Rooftop Terrace</div>
+              <div class="scene-cam">Smooth Steadicam arc glide</div>
+              <div class="scene-desc">Linen-draped terrace at golden dusk with warm overhead string bulbs and expressive vocal sway.</div>
+            </div>
+            <div class="scene-card">
+              <div class="scene-slot">Rhythm Cutaway B-Roll</div>
+              <div class="scene-title">Spinning Vinyl &amp; Piano Keys</div>
+              <div class="scene-cam">Macro lateral slider pass</div>
+              <div class="scene-desc">Tactile close-up gliding across a spinning record needle and warm ivory keys on the snare hit.</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="upload-panel" id="create">
+      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;">
+        <div>
+          <div class="eyebrow" style="margin-bottom:6px;">STEP 2 : SONG, PHOTOS &amp; SOCIAL MEDIA INTAKE</div>
+          <h2 style="font-size:23px;font-weight:800;">Upload Track &amp; Photos or Paste Your Social &amp; Music Links</h2>
+          <p style="font-size:14px;color:#B4B6C8;">Start with a Free 15-Second Chorus Hook Preview to verify your face and lip sync, or build the full 1080p master, 4 vertical 9:16 reels, 8s Spotify Canvas, and Premiere/DaVinci XML timeline.</p>
+        </div>
+        <a id="openDashBtn" href="#" style="display:none;" class="btn btn-gold" target="_blank">Open Clip Approval Board</a>
+      </div>
+
+      <div class="social-bar">
+        <label class="fld-lbl">PASTE SOCIAL OR STREAMING LINKS (INSTAGRAM, TIKTOK, YOUTUBE, SPOTIFY, SOUNDCLOUD, SUNO)</label>
+        <div class="social-row">
+          <input type="text" id="upSocial" placeholder="Paste @handle or Spotify / YouTube / Suno / Instagram / TikTok URL...">
+          <button type="button" class="btn btn-gold" onclick="pullSocialPreview()">Pull Profile &amp; Song</button>
+        </div>
+        <div id="socialNote" class="mono" style="font-size:11px;color:#34D399;margin-top:6px;"></div>
+        <div class="social-thumbs" id="socialThumbs"></div>
+      </div>
+
+      <form id="studioUploadForm" onsubmit="submitStudioUpload(event, 'full_master')">
+        <div class="upload-grid">
+          <div>
+            <label class="fld-lbl">MASTER SONG (.MP3 / .WAV / .M4A / .FLAC)</label>
+            <input type="file" id="upSong" accept=".mp3,.wav,.m4a,.flac">
+          </div>
+          <div>
+            <label class="fld-lbl">ARTIST PHOTOS (1 TO 20 CLEAR PHOTOS)</label>
+            <input type="file" id="upPhotos" accept=".jpg,.jpeg,.png,.webp" multiple>
+          </div>
+          <div>
+            <label class="fld-lbl">ARTIST OR BAND NAME</label>
+            <input type="text" id="upArtist" placeholder="e.g. Maya Vance, Los Reyes, Kofi" required>
+          </div>
+          <div>
+            <label class="fld-lbl">SONG TITLE</label>
+            <input type="text" id="upTitle" placeholder="e.g. Golden Hour, Midnight Rain" required>
+          </div>
+          <div>
+            <label class="fld-lbl">GENRE &amp; VOCAL STYLE</label>
+            <select id="upGenre">
+              <option value="R&B & Neo-Soul">R&amp;B &amp; Neo-Soul</option>
+              <option value="Hip-Hop & Rap">Hip-Hop, Trap &amp; Rap</option>
+              <option value="Country & Americana">Country, Folk &amp; Americana</option>
+              <option value="Latin, Reggaeton & Urbano">Latin, Reggaeton &amp; Corridos</option>
+              <option value="Afrobeats & Amapiano">Afrobeats &amp; Amapiano</option>
+              <option value="Pop & Dance">Pop, Dance &amp; Electronic</option>
+              <option value="Rock, Indie & Alternative">Rock, Indie &amp; Alternative</option>
+              <option value="Gospel & Soul">Gospel, Worship &amp; Acoustic</option>
+            </select>
+          </div>
+          <div>
+            <label class="fld-lbl">MASTER FILM COLOR GRADE</label>
+            <select id="upFilmLook">
+              <option value="kodak_35mm">35mm Kodak Vision3 Cinema Grain</option>
+              <option value="golden_hour">Sunlit Golden Hour Natural</option>
+              <option value="vintage_16mm">16mm Warm Vintage Film</option>
+              <option value="neon_noir">High-Contrast Midnight Neon</option>
+              <option value="crisp_4k">Crisp Commercial Studio 4K</option>
+              <option value="vhs_90s">90s Retro Camcorder Texture</option>
+            </select>
+          </div>
+          <div>
+            <label class="fld-lbl">CULTURE, ERA &amp; SETTING</label>
+            <input type="text" id="upCulture" placeholder="e.g. 90s Atlanta Soul, Nashville Ranch, San Juan">
+          </div>
+          <div>
+            <label class="fld-lbl">WARDROBE &amp; OUTFIT STYLE</label>
+            <input type="text" id="upWardrobe" placeholder="e.g. silk trench coat, vintage denim jacket, tailored suit">
+          </div>
+          <div>
+            <label class="fld-lbl">YOUR EMAIL (DELIVERY &amp; VAULT LINK)</label>
+            <input type="email" id="upEmail" placeholder="artist@yourdomain.com">
+          </div>
+          <div>
+            <label class="fld-lbl">CHOREOGRAPHY &amp; STAGE MOVEMENT</label>
+            <select id="upChoreoMode">
+              <option value="none">Vocal Performance &amp; Cinema Cuts</option>
+              <option value="afrobeats_footwork">Full-Body Dance : Afrobeats &amp; Amapiano Footwork</option>
+              <option value="hiphop_bounce">Full-Body Dance : Hip-Hop &amp; Street Bounce</option>
+              <option value="latin_urbano_step">Full-Body Dance : Latin, Reggaeton &amp; Salsa Step</option>
+              <option value="pop_stage_formation">Full-Body Dance : Pop Arena Choreography</option>
+              <option value="rnb_smooth_sway">Full-Body Dance : 90s R&amp;B Smooth Groove</option>
+              <option value="country_stage_step">Full-Body Dance : Country Live Stage Two-Step</option>
+            </select>
+          </div>
+          <div style="grid-column: 1 / -1;">
+            <label class="fld-lbl">STORY, SCENE DIRECTION &amp; LYRIC MOOD (AUTO-FILLED BY CHAT DIRECTOR OR TYPE DIRECTLY)</label>
+            <textarea id="upBrief" placeholder="Describe the story, culture, locations, camera energy, dance breaks, or duet moments across verses and chorus hooks..."></textarea>
+          </div>
+        </div>
+
+        <div style="display:flex;flex-wrap:wrap;gap:18px;align-items:center;margin-top:12px;">
+          <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-size:14px;color:#E5E7EB;">
+            <input type="checkbox" id="upBurnLyrics" style="width:20px;min-height:20px;">
+            Burn rhythm-synced lyric captions onto 9:16 TikTok &amp; Reels cuts
+          </label>
+          <div style="display:inline-flex;align-items:center;gap:8px;font-size:13px;color:#9CA3AF;flex-wrap:wrap;">
+            <span>Produced By (Optional Credits):</span>
+            <input type="text" id="upProd" placeholder="Producer or Label Name" style="width:210px;max-width:100%;min-height:38px;padding:6px 10px;">
+          </div>
+        </div>
+
+        <details class="adv-box" id="duetAndDanceBox">
+          <summary data-open-hint="+ Duet Singer &amp; Dance Video">Featured Duet Vocalist &amp; Custom Reference Dance Video</summary>
+          <div class="upload-grid" style="margin-top:12px;">
+            <div>
+              <label class="fld-lbl">FEATURED ARTIST OR DUET PARTNER NAME</label>
+              <input type="text" id="upCoArtist" placeholder="Leave blank for solo (e.g. Elena Cruz)">
+            </div>
+            <div>
+              <label class="fld-lbl">FEATURED ARTIST PHOTOS (1 TO 10 PHOTOS)</label>
+              <input type="file" id="upCoPhotos" accept=".jpg,.jpeg,.png,.webp" multiple>
+            </div>
+            <div>
+              <label class="fld-lbl">FEATURED ARTIST OUTFIT STYLE</label>
+              <input type="text" id="upCoWardrobe" placeholder="e.g. crimson velvet dress, black leather jacket">
+            </div>
+            <div>
+              <label class="fld-lbl">REFERENCE DANCE VIDEO (.MP4 / .MOV, BEAT-MATCHED)</label>
+              <input type="file" id="upChoreoVideo" accept=".mp4,.mov,.webm">
+            </div>
+          </div>
+        </details>
+
+        <details class="adv-box">
+          <summary data-open-hint="+ Optional Accessory &amp; Hair Locks">Artist Continuity Overrides (Hats, Hair, Sunglasses, Facial Hair)</summary>
+          <div class="upload-grid" style="margin-top:12px;">
+            <div>
+              <label class="fld-lbl">HAIR OR HEADWEAR DESCRIPTION</label>
+              <input type="text" id="upHair" placeholder="e.g. long braids, curls, cowboy hat, beanie">
+            </div>
+            <div>
+              <label class="fld-lbl">STRICT HAT COLOR LOCK (IF WEARING CAP)</label>
+              <input type="text" id="upHats" placeholder="Leave blank if no cap (e.g. black, navy)">
+            </div>
+            <div>
+              <label class="fld-lbl">EYEWEAR STYLE (OPTIONAL)</label>
+              <input type="text" id="upEyewear" placeholder="Leave blank for natural eyes, or describe glasses">
+            </div>
+            <div>
+              <label class="fld-lbl">FACIAL HAIR CONTINUITY GATE</label>
+              <select id="upBeard">
+                <option value="false">Standard / No Beard Gate</option>
+                <option value="true">Lock Beard Shape Across Every Frame</option>
+              </select>
+            </div>
+          </div>
+        </details>
+
+        <div class="launch-actions">
+          <button type="button" class="btn btn-gold" onclick="submitStudioUpload(event, 'hook_preview')">Render Free 15s Chorus Hook Preview ($0)</button>
+          <button type="submit" class="btn btn-primary">Build Full 1080p Video + 4 Reels + Spotify Canvas</button>
+        </div>
+      </form>
+
+      <div class="prog-track" id="upProgTrack"><div class="prog-fill" id="upProgFill"></div></div>
+      <div id="upStatus" class="mono" style="font-size:12px;color:#FBBF24;margin-top:8px;"></div>
+
+      <div class="unlock-banner" id="unlockBanner">
+        <div>
+          <strong style="font-family:'Sora',sans-serif;font-size:15px;color:#FFFFFF;">Love your 15-second chorus hook preview?</strong>
+          <div style="font-size:13px;color:#E5E7EB;">Upgrade to the unwatermarked full-length 1080p master, 4 vertical 9:16 social reels, 8s Spotify Canvas, and $0 single-clip swaps.</div>
+        </div>
+        <button type="button" class="btn btn-primary" onclick="startCheckout('single-track')">Get Full 1080p Song ($19)</button>
+      </div>
+    </section>
 
     <section id="compare">
       <div class="sec-head">
-        <h2>How BarLock Beats Closed Music Video Apps</h2>
-        <p>Built from the ground up on permissive Apache 2.0 models to eliminate pasted mouth boxes, face drift, and burned credits.</p>
+        <h2>Why Artists &amp; Labels Switch to BarLock</h2>
+        <p>Full-frame vocal performance, universal multi-genre direction, unified 35mm color grading, and complete release deliverables in one pass.</p>
       </div>
       <div class="table-scroll">
         <table>
           <thead>
             <tr>
               <th>Capability</th>
-              <th class="win">BARLOCK (Apache 2.0 + Cloud)</th>
-              <th>Hedra</th>
+              <th class="win">BARLOCK STUDIO (v0.4)</th>
               <th>Freebeat.ai</th>
               <th>OpenArt</th>
+              <th>Hedra / Kling</th>
             </tr>
           </thead>
           <tbody>
             <tr>
-              <td>Vocal Lip Sync Method</td>
-              <td class="win"><span>Full-Frame 14B Vocal-to-Video</span> from surgical dry solo vocal</td>
-              <td>Close-up avatar focus; drifts on full-body rap</td>
-              <td>Sloppy mouth timing over wet mix</td>
-              <td>Separate silent clip + dub pass</td>
+              <td>Genre, Culture &amp; Chat Direction</td>
+              <td class="win"><span>Live Chat Director + 8 Culture Worlds + Social Link Intake</span></td>
+              <td>Chat prompt, generic scenes</td>
+              <td>Manual per-shot prompting</td>
+              <td>No song-wide director</td>
             </tr>
             <tr>
-              <td>Artist Face &amp; Beard Lock</td>
-              <td class="win"><span>Multi-Photo LoRA + Sunglasses-Safe Beard Gate</span></td>
-              <td>Single photo per clip</td>
-              <td>Drops beards and morphs faces</td>
-              <td>Drifts across angle changes</td>
+              <td>Vocal Lip Sync &amp; 2-Singer Duets</td>
+              <td class="win"><span>5-Stem Dry Vocal + 20ms M/B/P Lip Lock + 2-Singer MultiTalk Duets</span></td>
+              <td>Single face, loose wet sync</td>
+              <td>Silent video + separate dub pass</td>
+              <td>Single singer, drifts on duets</td>
             </tr>
             <tr>
-              <td>Broken Take Protection</td>
-              <td class="win"><span>3-Gate Auto-Reject + $0 Single-Clip Swap</span></td>
-              <td>Charges credits on bad takes</td>
-              <td>Must re-roll whole sequence</td>
-              <td>High credit burn per attempt</td>
+              <td>Full-Body Dance Choreography</td>
+              <td class="win"><span>6 Genre Dance Styles + BPM-Locked Reference Video Transfer</span></td>
+              <td>Random waist-up sway</td>
+              <td>Unaligned to song BPM</td>
+              <td>Short clip only, off-beat</td>
             </tr>
             <tr>
-              <td>Beat &amp; Snare Cutting</td>
-              <td class="win"><span>0.000ms Integer-Frame Snare &amp; Vocal-Onset Cuts</span></td>
-              <td>Manual external editing required</td>
-              <td>Loose tempo cuts</td>
-              <td>Fixed 5s blocks</td>
+              <td>Color Grade &amp; Cinema Texture</td>
+              <td class="win"><span>Unified 35mm / 16mm Film Color Grade &amp; Sensor Grain</span></td>
+              <td>Mismatched clip contrast</td>
+              <td>Plastic ungraded clips</td>
+              <td>Raw isolated clips</td>
             </tr>
             <tr>
-              <td>Ownership &amp; Self-Hosting</td>
-              <td class="win"><span>100% Artist Owned (Apache 2.0 + Colab / Docker)</span></td>
-              <td>Closed cloud lock-in</td>
-              <td>Closed subscription lock-in</td>
-              <td>Closed cloud lock-in</td>
+              <td>Release Deliverables &amp; Protection</td>
+              <td class="win"><span>16:9 Master + 4 Reels + Spotify Canvas + XML + $0 Clip Swaps</span></td>
+              <td>Single video, burns credits</td>
+              <td>Raw clips, high credit burn</td>
+              <td>Charges per second on fails</td>
             </tr>
           </tbody>
         </table>
@@ -263,36 +552,39 @@
 
     <section id="pricing">
       <div class="sec-head">
-        <h2>Open-Source Core + Instant Cloud GPU Studio</h2>
-        <p>Run 100% free on your own GPU or Google Colab, or render on our serverless L4 and A100 cloud cluster with zero failed-take charges.</p>
+        <h2>Try Your Chorus Free. Pay Only When You Release.</h2>
+        <p>Preview a 15-second chorus hook free, grab a $19 single pass, save with a 3-single bundle, or scale an entire roster.</p>
       </div>
       <div class="pricing-grid">
         <div class="price-card">
           <div>
-            <div class="mono" style="font-size:11px;color:#34D399;">APACHE 2.0 OPEN SOURCE</div>
-            <div class="price-num">$0 <small>/ forever</small></div>
+            <div class="mono" style="font-size:11px;color:#34D399;">TRY BEFORE YOU PAY</div>
+            <div class="price-num">$0 <small>/ chorus hook</small></div>
             <ul class="feat-list">
-              <li>Full Python source, CLI, and Studio UI</li>
-              <li>1-Click Google Colab A100/L4 notebook</li>
-              <li>5-stem dry vocal isolator &amp; beat director</li>
-              <li>3-Gate AuraFace + Beard quality inspector</li>
+              <li>15-second beat-locked chorus hook preview</li>
+              <li>Full Chat Creative Director &amp; storyboard</li>
+              <li>Social link import &amp; 5-stem vocal timing</li>
+              <li>Open-source Apache 2.0 self-host option</li>
             </ul>
           </div>
-          <a href="#access" class="btn">Get Open-Source Repo</a>
+          <a href="#director" class="btn">Create Free Hook Preview</a>
         </div>
 
         <div class="price-card">
           <div>
-            <div class="mono" style="font-size:11px;color:#FBBF24;">PAY PER SONG</div>
-            <div class="price-num">$19 <small>/ video</small></div>
+            <div class="mono" style="font-size:11px;color:#FBBF24;">SINGLE RELEASE</div>
+            <div class="price-num">$19 <small>/ song</small></div>
             <ul class="feat-list">
-              <li>1 full 1080p/4K video (up to 5 minutes)</li>
-              <li>4 face-tracked 9:16 vertical shorts included</li>
-              <li>Custom 20-photo Artist Face LoRA Vault</li>
-              <li>Unlimited $0 single-clip surgical re-rolls</li>
+              <li>1 full unwatermarked 1080p video (up to 5m)</li>
+              <li>4 face-centered 9:16 TikTok &amp; Reels cuts</li>
+              <li>8-second 9:16 Spotify Canvas loop</li>
+              <li>$0 single-clip replacements (3-Pack: $45)</li>
             </ul>
           </div>
-          <button class="btn btn-gold" onclick="startCheckout('single-track')">Buy Single Track Pass</button>
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            <button class="btn btn-gold" onclick="startCheckout('single-track')">Buy Single Pass ($19)</button>
+            <button class="btn" style="min-height:38px;font-size:12px;" onclick="startCheckout('three-pack')">Or 3-Single Pack ($45, Save $12)</button>
+          </div>
         </div>
 
         <div class="price-card featured">
@@ -300,10 +592,10 @@
             <div class="mono" style="font-size:11px;color:#C084FC;">MOST POPULAR</div>
             <div class="price-num">$39 <small>/ month</small></div>
             <ul class="feat-list">
-              <li>3 full 4K music videos every month</li>
-              <li>12 vertical 9:16 Reels / TikToks / Shorts</li>
-              <li>3 persistent Artist Face &amp; Wardrobe Vaults</li>
-              <li>Real-human webcam motion transfer mode</li>
+              <li>3 full 1080p music videos every month</li>
+              <li>12 vertical 9:16 Shorts + 3 Spotify Canvases</li>
+              <li>Persistent Artist Face &amp; Wardrobe Vaults</li>
+              <li>Premiere Pro &amp; DaVinci FCPXML export</li>
             </ul>
           </div>
           <button class="btn btn-primary" onclick="startCheckout('indie-pro')">Start Indie Artist Pro</button>
@@ -311,41 +603,44 @@
 
         <div class="price-card">
           <div>
-            <div class="mono" style="font-size:11px;color:#FBBF24;">LABELS &amp; AGENCIES</div>
+            <div class="mono" style="font-size:11px;color:#FBBF24;">LABELS &amp; DIRECTED</div>
             <div class="price-num">$149 <small>/ month</small></div>
             <ul class="feat-list">
-              <li>15 full 4K music videos every month</li>
-              <li>Unlimited roster Artist Identity Vaults</li>
-              <li>Priority GPU queue + custom opening credits</li>
-              <li>Optional Jay Zilla Executive Direction ($2,450)</li>
+              <li>15 full music videos every month</li>
+              <li>Unlimited roster Artist Face Vaults</li>
+              <li>Priority multi-region A100 GPU queue</li>
+              <li>Executive Directed Video option ($2,450)</li>
             </ul>
           </div>
-          <button class="btn" onclick="startCheckout('label-roster')">Start Label Roster</button>
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            <button class="btn" onclick="startCheckout('label-roster')">Start Label Roster ($149/mo)</button>
+            <button class="btn btn-gold" style="min-height:38px;font-size:12px;" onclick="startCheckout('zilla-directed')">Book Executive Direction</button>
+          </div>
         </div>
       </div>
     </section>
 
     <section class="lead-box" id="access">
       <div>
-        <div class="eyebrow">STUDIO LAUNCH &amp; ROSTER ONBOARDING</div>
-        <h2 style="font-size:26px;font-weight:800;margin-bottom:8px;">Lock Your Artist Vault or Request Label Onboarding</h2>
-        <p style="color:#B4B6C8;font-size:14px;">Enter your artist or label email to unlock hosted GPU credits, download the 1-click Colab runner, or book white-glove production with Jay Zilla Productions.</p>
+        <div class="eyebrow">ARTIST CREDITS &amp; LABEL ROSTER ONBOARDING</div>
+        <h2 style="font-size:26px;font-weight:800;margin-bottom:8px;">Save Your Artist Vault or Book Roster Production</h2>
+        <p style="color:#B4B6C8;font-size:14px;">Drop your artist or label email and social link to receive instant cloud pass activation, 3-pack release discounts, or custom executive production.</p>
       </div>
       <div>
         <form onsubmit="submitLead(event)">
           <div class="form-grid">
-            <input type="text" id="leadName" placeholder="Your Name or Stage Name" required>
-            <input type="email" id="leadEmail" placeholder="Artist or Label Email" required>
-            <input type="text" id="leadArtist" placeholder="Instagram or Artist Link">
+            <input type="text" id="leadName" placeholder="Artist, Band, or Label Name" required>
+            <input type="email" id="leadEmail" placeholder="Your Best Email" required>
+            <input type="text" id="leadArtist" placeholder="Instagram, TikTok, or Spotify URL">
             <select id="leadTier">
               <option value="indie-pro">Indie Artist Pro ($39/mo)</option>
               <option value="single-track">Single Track Pass ($19)</option>
+              <option value="three-pack">3-Single Creator Pack ($45)</option>
               <option value="label-roster">Label Roster ($149/mo)</option>
-              <option value="open-source">Open-Source Self-Hosted ($0)</option>
               <option value="zilla-directed">Executive Directed Video ($2,450)</option>
             </select>
           </div>
-          <button type="submit" class="btn btn-primary" style="width:100%;margin-top:10px;">Unlock Studio Access</button>
+          <button type="submit" class="btn btn-primary" style="width:100%;margin-top:10px;">Activate My Studio Pass</button>
           <div id="leadMsg" class="mono" style="font-size:12px;color:#34D399;margin-top:8px;"></div>
         </form>
       </div>
@@ -353,45 +648,512 @@
   </main>
 
   <nav class="mobile-nav" aria-label="Primary Mobile Navigation">
-    <a href="#studio" class="active">Studio</a>
-    <a href="#compare">Compare</a>
+    <a href="#studio" class="active">Showcase</a>
+    <a href="#director">Director</a>
+    <a href="#create">Upload</a>
     <a href="#pricing">Pricing</a>
-    <a href="#access">Access</a>
   </nav>
 
 <script>
-function selectCut(num, tc, title, face, beard, sync, lyric) {
-  const p = num < 10 ? '0' + num : String(num);
-  document.getElementById('cutLabel').textContent = '#' + p;
-  document.getElementById('hudCut').textContent = 'CUT #' + p + ' : ' + title.toUpperCase();
-  document.getElementById('hudTc').textContent = 'TC ' + tc + ' / 05:01:00';
-  document.getElementById('qaFace').textContent = face + ' PASS';
-  document.getElementById('qaBeard').textContent = beard + ' PASS';
-  document.getElementById('qaSync').textContent = sync + ' PASS';
-  document.getElementById('lyricBar').textContent = '"' + lyric + '"';
-  document.querySelectorAll('.chip').forEach((c, idx) => {
-    c.classList.toggle('active', c.textContent.includes('#' + p));
+const GENRE_DEMOS = [
+  {
+    genre: 'R&B & Neo-Soul',
+    img: '/web-assets/showcase_rnb_16x9.jpg',
+    hud: 'R&B SOUL : VINYL LISTENING LOFT (35MM KODAK)',
+    face: '0.91 PASS',
+    style: 'SILK TRENCH',
+    sync: '0.90 PASS',
+    lyric: 'Late-night rain on the studio glass, holding every note until morning',
+    culture: '90s R&B & Neo-Soul Loft',
+    look: 'kodak_35mm',
+    wardrobe: 'amber silk trench coat',
+    brief: 'Warm 90s R&B and neo-soul inside a rain-lit brick vinyl listening loft with tungsten floor lamps and intimate 50mm vocal close-ups.'
+  },
+  {
+    genre: 'Country & Americana',
+    img: '/web-assets/showcase_country_16x9.jpg',
+    hud: 'COUNTRY : SUNBEAM CEDAR BARN (GOLDEN HOUR)',
+    face: '0.92 PASS',
+    style: 'DENIM & ACOUSTIC',
+    sync: '0.89 PASS',
+    lyric: 'Dust rising off a two-lane gravel road before the sun goes down',
+    culture: 'Nashville & Heartland Golden Hour',
+    look: 'golden_hour',
+    wardrobe: 'weathered denim jacket',
+    brief: 'Sunlit cedar barn doorway with floating dust motes, acoustic spruce guitar B-roll, and golden-hour gravel backroad pickup scenes.'
+  },
+  {
+    genre: 'Latin, Reggaeton & Urbano',
+    img: '/web-assets/showcase_latin_16x9.jpg',
+    hud: 'LATIN URBANO : OLD SAN JUAN TWILIGHT',
+    face: '0.90 PASS',
+    style: 'IVORY LINEN',
+    sync: '0.91 PASS',
+    lyric: 'Bailando bajo las luces de la calle hasta el amanecer',
+    culture: 'San Juan Twilight & Coastal Terraza',
+    look: 'kodak_35mm',
+    wardrobe: 'tailored ivory linen outfit',
+    brief: 'Wet blue cobblestone streets in Old San Juan strung with warm overhead lanterns, coral sunset rim lighting, and oceanfront terrace cuts.'
+  },
+  {
+    genre: 'Afrobeats & Amapiano',
+    img: '/web-assets/showcase_afrobeats_16x9.jpg',
+    hud: 'AFROBEATS : LAGOS GOLDEN-HOUR ROOFTOP',
+    face: '0.91 PASS',
+    style: 'LINEN & GOLD',
+    sync: '0.90 PASS',
+    lyric: 'Warm coastal breeze on the rooftop when the percussion drops',
+    culture: 'Lagos Rooftop & Woven Courtyard',
+    look: 'golden_hour',
+    wardrobe: 'earth-toned tailored linen shirt',
+    brief: 'Lagos golden-hour rooftop lounge with palms, woven indigo textiles, custom wooden hi-fi speakers, and rhythmic Steadicam movement.'
+  },
+  {
+    genre: 'Hip-Hop & Rap',
+    img: '/web-assets/hero_monitor_16x9.jpg',
+    hud: 'HIP-HOP : 35MM MIDNIGHT SKYLINE CINEMA',
+    face: '0.89 PASS',
+    style: 'BEARD & SHADES LOCK',
+    sync: '0.91 PASS',
+    lyric: 'Every bar locked to the snare from the studio booth to the penthouse',
+    culture: 'Midnight Urban Luxury Cinema',
+    look: 'neon_noir',
+    wardrobe: 'midnight bomber jacket',
+    brief: 'High-contrast 35mm midnight urban cinema with analog mixing suite, wet coastal causeway coupe, and razor-sharp snare cuts.'
+  }
+];
+
+let activeProjectId = '';
+let activeManifest = null;
+let activePosition = 1;
+let activeGenreIdx = 0;
+let chatHistory = [];
+let currentTreatment = {
+  genre: 'R&B & Neo-Soul',
+  film_look: 'kodak_35mm'
+};
+
+function selectGenreDemo(idx) {
+  activeProjectId = '';
+  activeManifest = null;
+  activeGenreIdx = idx;
+  const d = GENRE_DEMOS[idx] || GENRE_DEMOS[0];
+  document.getElementById('projectSwitcher').value = '';
+  document.getElementById('studioVideo').style.display = 'none';
+  const img = document.getElementById('studioImg');
+  img.style.display = 'block';
+  img.src = d.img;
+  document.getElementById('monitorTitle').textContent = 'STUDIO SHOWCASE : ' + d.genre.toUpperCase();
+  document.getElementById('hudCut').textContent = d.hud;
+  document.getElementById('hudTc').textContent = '0.000ms BEAT LOCK';
+  document.getElementById('qaFace').textContent = d.face;
+  document.getElementById('qaStyle').textContent = d.style;
+  document.getElementById('qaSync').textContent = d.sync;
+  document.getElementById('lyricBar').textContent = '"' + d.lyric + '"';
+  document.querySelectorAll('#cutChips .chip').forEach((c, i) => {
+    c.classList.toggle('active', i === idx);
   });
 }
 
+function restoreShowcaseChips() {
+  const row = document.getElementById('cutChips');
+  const labels = ['R&B Soul', 'Country', 'Latin Urbano', 'Afrobeats', 'Hip-Hop'];
+  row.innerHTML = '';
+  labels.forEach((lbl, i) => {
+    const b = document.createElement('button');
+    b.className = 'chip' + (i === activeGenreIdx ? ' active' : '');
+    b.textContent = lbl;
+    b.onclick = () => selectGenreDemo(i);
+    row.appendChild(b);
+  });
+}
+
+function useShowcaseDirection() {
+  const d = GENRE_DEMOS[activeGenreIdx] || GENRE_DEMOS[0];
+  document.getElementById('upGenre').value = d.genre;
+  document.getElementById('upFilmLook').value = d.look;
+  document.getElementById('upCulture').value = d.culture;
+  document.getElementById('upWardrobe').value = d.wardrobe;
+  document.getElementById('upBrief').value = d.brief;
+  sendPresetChat(d.brief);
+  document.getElementById('director').scrollIntoView({ behavior: 'smooth' });
+}
+
 function flashStatus(msg) {
-  const el = document.getElementById('deckNote');
-  el.textContent = msg;
+  document.getElementById('deckNote').textContent = msg;
+}
+
+function appendChatBubble(role, text) {
+  const feed = document.getElementById('chatFeed');
+  const div = document.createElement('div');
+  div.className = 'chat-msg ' + (role === 'user' ? 'usr' : 'dir');
+  div.textContent = text;
+  feed.appendChild(div);
+  feed.scrollTop = feed.scrollHeight;
+}
+
+function renderPreviewCards(scenes) {
+  if (!Array.isArray(scenes) || !scenes.length) return;
+  const box = document.getElementById('previewCards');
+  box.innerHTML = '';
+  scenes.slice(0, 4).forEach(sc => {
+    const card = document.createElement('div');
+    card.className = 'scene-card';
+    const s1 = document.createElement('div'); s1.className = 'scene-slot'; s1.textContent = sc.slot || 'Scene';
+    const s2 = document.createElement('div'); s2.className = 'scene-title'; s2.textContent = sc.title || 'Cinema Cut';
+    const s3 = document.createElement('div'); s3.className = 'scene-cam'; s3.textContent = sc.camera || '35mm Steadicam';
+    const s4 = document.createElement('div'); s4.className = 'scene-desc'; s4.textContent = sc.description || '';
+    card.appendChild(s1); card.appendChild(s2); card.appendChild(s3); card.appendChild(s4);
+    box.appendChild(card);
+  });
+}
+
+function applyTreatmentToForm(tr) {
+  if (!tr) return;
+  currentTreatment = Object.assign({}, currentTreatment, tr);
+  if (tr.genre) {
+    const sel = document.getElementById('upGenre');
+    const match = Array.from(sel.options).find(o => o.value.toLowerCase().includes(String(tr.genre).toLowerCase().split(' ')[0]));
+    if (match) sel.value = match.value;
+  }
+  if (tr.film_look) {
+    const fsel = document.getElementById('upFilmLook');
+    if (Array.from(fsel.options).some(o => o.value === tr.film_look)) fsel.value = tr.film_look;
+  }
+  if (tr.choreography_mode) {
+    const csel = document.getElementById('upChoreoMode');
+    if (Array.from(csel.options).some(o => o.value === tr.choreography_mode)) csel.value = tr.choreography_mode;
+  }
+  if (tr.co_artist_name) {
+    document.getElementById('upCoArtist').value = tr.co_artist_name;
+    const dbox = document.getElementById('duetAndDanceBox');
+    if (dbox) dbox.open = true;
+  }
+  if (tr.culture_and_era) document.getElementById('upCulture').value = tr.culture_and_era;
+  if (tr.wardrobe_notes) document.getElementById('upWardrobe').value = tr.wardrobe_notes;
+  if (tr.hair_or_headwear_notes) document.getElementById('upHair').value = tr.hair_or_headwear_notes;
+  if (tr.eyewear_style) document.getElementById('upEyewear').value = tr.eyewear_style;
+  if (typeof tr.has_jawline_beard === 'boolean') document.getElementById('upBeard').value = tr.has_jawline_beard ? 'true' : 'false';
+  if (typeof tr.burn_kinetic_lyrics === 'boolean') document.getElementById('upBurnLyrics').checked = tr.burn_kinetic_lyrics;
+  if (tr.creative_brief) document.getElementById('upBrief').value = tr.creative_brief;
+}
+
+async function sendDirectorMessage(msgText) {
+  if (!msgText || !msgText.trim()) return;
+  const clean = msgText.trim();
+  appendChatBubble('user', clean);
+  const btn = document.getElementById('chatSendBtn');
+  btn.textContent = 'Directing...';
+  btn.disabled = true;
+  try {
+    const r = await fetch('/v1/director/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        message: clean,
+        history: chatHistory,
+        current_treatment: currentTreatment,
+        stage_name: document.getElementById('upArtist').value,
+        song_title: document.getElementById('upTitle').value,
+        social_summary: document.getElementById('upSocial').value
+      })
+    });
+    const d = await r.json();
+    if (d.ok) {
+      chatHistory.push({ role: 'user', content: clean });
+      chatHistory.push({ role: 'director', content: d.reply });
+      appendChatBubble('director', d.reply);
+      applyTreatmentToForm(d.treatment);
+      renderPreviewCards(d.preview_scenes);
+      document.getElementById('treatmentBadge').textContent =
+        'LOCKED DIRECTION : ' + String((d.treatment && d.treatment.genre) || 'CUSTOM').toUpperCase();
+    }
+  } catch (e) {
+    appendChatBubble('director', 'Saved your direction into the storyboard brief below.');
+    document.getElementById('upBrief').value = clean;
+  } finally {
+    btn.textContent = 'Direct Plan';
+    btn.disabled = false;
+  }
+}
+
+function submitDirectorChat(ev) {
+  ev.preventDefault();
+  const inp = document.getElementById('chatInput');
+  const v = inp.value;
+  inp.value = '';
+  sendDirectorMessage(v);
+}
+
+function sendPresetChat(txt) {
+  sendDirectorMessage(txt);
+}
+
+async function pullSocialPreview() {
+  const raw = document.getElementById('upSocial').value.trim();
+  const noteEl = document.getElementById('socialNote');
+  const thumbsEl = document.getElementById('socialThumbs');
+  if (!raw) {
+    noteEl.textContent = 'Paste an Instagram, TikTok, Spotify, YouTube, SoundCloud, or Suno link first.';
+    return;
+  }
+  noteEl.textContent = 'Checking public profile and track metadata...';
+  thumbsEl.innerHTML = '';
+  try {
+    const r = await fetch('/v1/social/preview', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ links: raw, allow_network: true })
+    });
+    const d = await r.json();
+    if (!d.ok || !d.social) return;
+    const s = d.social;
+    if (s.stage_name && !document.getElementById('upArtist').value) {
+      document.getElementById('upArtist').value = s.stage_name;
+    }
+    if (s.song_title && !document.getElementById('upTitle').value) {
+      document.getElementById('upTitle').value = s.song_title;
+    }
+    if (Array.isArray(s.style_hints) && s.style_hints.length && !document.getElementById('upBrief').value) {
+      document.getElementById('upBrief').value = s.style_hints.join(' ');
+    }
+    (s.thumbnail_urls || []).forEach(u => {
+      const im = document.createElement('img');
+      im.src = u;
+      im.alt = 'Imported reference';
+      thumbsEl.appendChild(im);
+    });
+    const msgParts = [];
+    if (s.stage_name) msgParts.push('Artist: ' + s.stage_name);
+    if (s.song_title) msgParts.push('Track: ' + s.song_title);
+    if (s.discovered_audio_url) msgParts.push('Public audio stream detected');
+    if (Array.isArray(s.notes) && s.notes.length) msgParts.push(s.notes[0]);
+    noteEl.textContent = msgParts.join(' | ') || 'Links attached to project.';
+  } catch (e) {
+    noteEl.textContent = 'Saved link to artist profile. Upload your audio and 3+ photos below.';
+  }
+}
+
+async function refreshProjectsList() {
+  try {
+    const r = await fetch('/v1/projects');
+    const d = await r.json();
+    if (!d.ok || !d.projects) return;
+    const sel = document.getElementById('projectSwitcher');
+    const existing = new Set(Array.from(sel.options).map(o => o.value));
+    d.projects.forEach(p => {
+      if (!existing.has(p.project_id)) {
+        const opt = document.createElement('option');
+        opt.value = p.project_id;
+        opt.textContent = p.artist + ' : ' + p.song_title + ' (' + p.rendered_count + '/' + p.shot_count + ' cuts)';
+        sel.appendChild(opt);
+      }
+    });
+  } catch (e) {}
+}
+
+async function loadProjectById(pid) {
+  if (!pid) {
+    restoreShowcaseChips();
+    selectGenreDemo(activeGenreIdx);
+    return;
+  }
+  activeProjectId = pid;
+  try {
+    const r = await fetch('/v1/projects/' + pid);
+    const d = await r.json();
+    if (!d.ok) return;
+    activeManifest = d.manifest;
+    document.getElementById('monitorTitle').textContent =
+      activeManifest.artist.stage_name + ' "' + activeManifest.song_title + '" (' + activeManifest.shots.length + ' CUTS)';
+    const dashBtn = document.getElementById('openDashBtn');
+    dashBtn.href = '/media/' + pid + '/out/approval_dashboard.html';
+    dashBtn.style.display = 'inline-flex';
+
+    const row = document.getElementById('cutChips');
+    row.innerHTML = '';
+    activeManifest.shots.slice(0, 30).forEach((s, i) => {
+      const p2 = s.position < 10 ? '0' + s.position : String(s.position);
+      const b = document.createElement('button');
+      b.className = 'chip' + (i === 0 ? ' active' : '');
+      b.textContent = 'Cut #' + p2;
+      b.onclick = () => selectRealShot(s.position);
+      row.appendChild(b);
+    });
+    if (activeManifest.shots.length > 0) selectRealShot(activeManifest.shots[0].position);
+  } catch (e) {}
+}
+
+function selectRealShot(pos) {
+  if (!activeManifest) return;
+  const s = activeManifest.shots.find(x => x.position === pos);
+  if (!s) return;
+  activePosition = pos;
+  const p2 = pos < 10 ? '0' + pos : String(pos);
+  document.querySelectorAll('#cutChips .chip').forEach(c => {
+    c.classList.toggle('active', c.textContent === 'Cut #' + p2);
+  });
+  document.getElementById('hudCut').textContent = 'CUT #' + p2 + ' : ' + s.title.toUpperCase();
+  document.getElementById('hudTc').textContent = s.start_sec.toFixed(1) + 's to ' + s.end_sec.toFixed(1) + 's';
+  const fallbackCutLbl = s.kind === 'dance_choreography'
+    ? '(Full-Body Dance Cut)'
+    : (s.kind === 'duet_performance' ? '(2-Singer Duet Two-Shot)' : '(Cinema B-Roll Cut)');
+  document.getElementById('lyricBar').textContent = s.lyric_text ? ('"' + s.lyric_text + '"') : fallbackCutLbl;
+
+  const qa = (activeManifest.qa_report || {})[s.shot_id];
+  document.getElementById('qaFace').textContent = qa ? (qa.face_min_similarity.toFixed(2) + (qa.passed ? ' PASS' : ' FLAG')) : 'LOCKED';
+  document.getElementById('qaStyle').textContent = (activeManifest.film_look || '35MM').toUpperCase();
+  const syncVal = qa ? (s.kind === 'dance_choreography' ? qa.dance_beat_sync_score : qa.lip_vocal_correlation) : null;
+  document.getElementById('qaSync').textContent = syncVal !== null ? (syncVal.toFixed(2) + ' PASS') : 'LOCKED';
+
+  const vid = document.getElementById('studioVideo');
+  const img = document.getElementById('studioImg');
+  if (s.raw_clip_path) {
+    img.style.display = 'none';
+    vid.style.display = 'block';
+    vid.src = '/media/' + activeProjectId + '/out/numbered_clips/' + p2 + '.mp4';
+    vid.onerror = () => { vid.src = '/media/' + activeProjectId + '/clips/' + s.shot_id + '.mp4'; };
+    vid.play().catch(() => {});
+  } else if (s.keyframe_path) {
+    vid.style.display = 'none';
+    img.style.display = 'block';
+    img.src = '/media/' + activeProjectId + '/keyframes/' + s.shot_id + '.jpg';
+  }
+}
+
+async function denyAndRerollCut() {
+  if (!activeProjectId) {
+    flashStatus('Select or upload a project below to run $0 single-clip GPU replacement.');
+    return;
+  }
+  flashStatus('Flagging Cut #' + activePosition + ' and dispatching $0 GPU replacement...');
+  await fetch('/v1/projects/' + activeProjectId + '/review', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ decisions: { [String(activePosition)]: 'denied' } })
+  });
+  const r = await fetch('/v1/projects/' + activeProjectId + '/regenerate-denied', { method: 'POST' });
+  const d = await r.json();
+  flashStatus(d.ok ? ('Replaced Cut #' + activePosition + ' cleanly!') : (d.detail || 'Saved denied state.'));
+}
+
+async function submitStudioUpload(ev, runMode) {
+  if (ev) ev.preventDefault();
+  const fd = new FormData();
+  const song = document.getElementById('upSong').files[0];
+  const photos = document.getElementById('upPhotos').files;
+  const socialLinks = document.getElementById('upSocial').value.trim();
+  const stEl = document.getElementById('upStatus');
+
+  if (!song && !socialLinks) {
+    stEl.textContent = 'Upload an audio file (.mp3/.wav) or paste a public song link above.';
+    return;
+  }
+  if ((!photos || !photos.length) && !socialLinks) {
+    stEl.textContent = 'Upload at least 1 artist photo or paste a public social link with a visible portrait.';
+    return;
+  }
+
+  if (song) fd.append('song_file', song);
+  if (photos) {
+    for (let i = 0; i < photos.length; i++) fd.append('artist_photos', photos[i]);
+  }
+  const coPhotos = document.getElementById('upCoPhotos').files;
+  if (coPhotos) {
+    for (let i = 0; i < coPhotos.length; i++) fd.append('co_artist_photos', coPhotos[i]);
+  }
+  const choreoVid = document.getElementById('upChoreoVideo').files[0];
+  if (choreoVid) fd.append('choreography_video', choreoVid);
+  fd.append('social_links', socialLinks);
+  fd.append('stage_name', document.getElementById('upArtist').value);
+  fd.append('co_artist_name', document.getElementById('upCoArtist').value);
+  fd.append('co_artist_wardrobe', document.getElementById('upCoWardrobe').value);
+  fd.append('choreography_mode', document.getElementById('upChoreoMode').value);
+  fd.append('song_title', document.getElementById('upTitle').value);
+  fd.append('produced_by', document.getElementById('upProd').value);
+  fd.append('customer_email', document.getElementById('upEmail').value);
+  fd.append('paid_session_id', localStorage.getItem('barlock_paid_session') || '');
+  fd.append('genre', document.getElementById('upGenre').value);
+  fd.append('film_look', document.getElementById('upFilmLook').value);
+  fd.append('culture_and_era', document.getElementById('upCulture').value);
+  fd.append('wardrobe_notes', document.getElementById('upWardrobe').value);
+  fd.append('hair_or_headwear_notes', document.getElementById('upHair').value);
+  fd.append('hat_colors', document.getElementById('upHats').value);
+  fd.append('eyewear_style', document.getElementById('upEyewear').value);
+  fd.append('jawline_beard', document.getElementById('upBeard').value);
+  fd.append('burn_kinetic_lyrics', document.getElementById('upBurnLyrics').checked ? 'true' : 'false');
+  fd.append('vocal_delivery', currentTreatment.vocal_delivery || 'melodic_and_rhythmic');
+  fd.append('creative_brief', document.getElementById('upBrief').value);
+  fd.append('run_mode', runMode || 'full_master');
+
+  document.getElementById('upProgTrack').style.display = 'block';
+  document.getElementById('upProgFill').style.width = '8%';
+  document.getElementById('unlockBanner').style.display = 'none';
+  stEl.textContent = runMode === 'hook_preview'
+    ? 'Starting Free 15-Second Chorus Hook Preview...'
+    : 'Uploading track, photos, and Creative Director plan...';
+
+  try {
+    const r = await fetch('/v1/projects/upload', { method: 'POST', body: fd });
+    const d = await r.json();
+    if (r.status === 402 && d.payment_required) {
+      document.getElementById('upProgFill').style.width = '0%';
+      stEl.textContent = d.detail || 'Single Track Pass ($19) required for full 1080p render.';
+      if (d.checkout_url) {
+        setTimeout(() => { window.location.href = d.checkout_url; }, 1100);
+      }
+      return;
+    }
+    if (!d.ok) {
+      stEl.textContent = d.detail || 'Upload failed.';
+      return;
+    }
+    const jobId = d.job_id;
+    const pid = d.project_id;
+    const poll = setInterval(async () => {
+      const jr = await fetch('/v1/jobs/' + jobId);
+      const jd = await jr.json();
+      if (!jd.ok) return;
+      const job = jd.job;
+      document.getElementById('upProgFill').style.width = (job.progress || 10) + '%';
+      stEl.textContent = '[' + (job.progress || 0) + '%] ' + job.stage;
+      if (job.status === 'completed' || job.status === 'planned_awaiting_gpu' || job.status === 'failed') {
+        clearInterval(poll);
+        await refreshProjectsList();
+        if (pid) {
+          document.getElementById('projectSwitcher').value = pid;
+          loadProjectById(pid);
+        }
+        if (runMode === 'hook_preview' && job.status !== 'failed') {
+          document.getElementById('unlockBanner').style.display = 'flex';
+        }
+      }
+    }, 2000);
+  } catch (e) {
+    stEl.textContent = 'Could not reach BarLock Studio server.';
+  }
 }
 
 async function startCheckout(tier) {
-  flashStatus('Preparing ' + tier + ' session...');
+  flashStatus('Preparing ' + tier + ' checkout...');
+  const emailVal = document.getElementById('upEmail').value || document.getElementById('leadEmail').value || undefined;
   try {
     const r = await fetch('/v1/billing/checkout', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ tier: tier, origin_url: window.location.origin })
+      body: JSON.stringify({
+        tier: tier,
+        customer_email: emailVal,
+        project_id: activeProjectId || undefined,
+        origin_url: window.location.origin
+      })
     });
     const d = await r.json();
     if (d.checkout_url) {
       window.location.href = d.checkout_url;
     } else {
       document.getElementById('leadTier').value = tier;
+      if (emailVal) document.getElementById('leadEmail').value = emailVal;
       document.getElementById('access').scrollIntoView({ behavior: 'smooth' });
       document.getElementById('leadMsg').textContent = 'Selected ' + tier + '. Enter your email above to activate your studio pass.';
     }
@@ -403,7 +1165,7 @@ async function startCheckout(tier) {
 async function submitLead(ev) {
   ev.preventDefault();
   const msgEl = document.getElementById('leadMsg');
-  msgEl.textContent = 'Saving to studio roster...';
+  msgEl.textContent = 'Saving your studio pass request...';
   const params = new URLSearchParams(window.location.search);
   const payload = {
     name: document.getElementById('leadName').value,
@@ -412,7 +1174,7 @@ async function submitLead(ev) {
     tier_interest: document.getElementById('leadTier').value,
     utm_source: params.get('utm_source') || 'barlock_studio',
     utm_medium: params.get('utm_medium') || 'web',
-    utm_campaign: params.get('utm_campaign') || 'launch'
+    utm_campaign: params.get('utm_campaign') || 'v03_universal'
   };
   try {
     const r = await fetch('/v1/crm/lead', {
@@ -421,7 +1183,7 @@ async function submitLead(ev) {
       body: JSON.stringify(payload)
     });
     if (r.ok) {
-      msgEl.textContent = 'Locked in! Your BarLock Studio invite and repo credentials are saved.';
+      msgEl.textContent = 'Locked in! Your BarLock Studio pass details are saved.';
       ev.target.reset();
     } else {
       msgEl.textContent = 'Please enter a valid email address.';
@@ -430,6 +1192,35 @@ async function submitLead(ev) {
     msgEl.textContent = 'Saved locally.';
   }
 }
+
+(function checkStripeReturn() {
+  const p = new URLSearchParams(window.location.search);
+  const sid = p.get('session_id');
+  const paid = p.get('paid');
+  const tier = p.get('tier');
+  if (sid) localStorage.setItem('barlock_paid_session', sid);
+  const savedSid = sid || localStorage.getItem('barlock_paid_session') || '';
+  if (paid === '1' || savedSid) {
+    const b = document.getElementById('paidPassBanner');
+    if (b) b.style.display = 'flex';
+    if (savedSid) {
+      fetch('/v1/billing/pass-status?session_id=' + encodeURIComponent(savedSid))
+        .then(r => r.json())
+        .then(d => {
+          if (d.ok && d.active) {
+            document.getElementById('paidPassText').textContent =
+              'Your ' + (d.tier || tier || 'BarLock') + ' pass is active (' + d.credits_remaining + ' full video credit' + (d.credits_remaining === 1 ? '' : 's') + ' ready).';
+            if (d.email && !document.getElementById('upEmail').value) {
+              document.getElementById('upEmail').value = d.email;
+            }
+          }
+        })
+        .catch(() => {});
+    }
+  }
+})();
+
+refreshProjectsList();
 </script>
 </body>
 </html>

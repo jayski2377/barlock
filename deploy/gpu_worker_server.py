@@ -23,7 +23,7 @@ from barlock.qa.inspector import ClipQualityInspector
 from barlock.synthesis.engines import LocalGPUSynthWorker
 from barlock.synthesis.keyframes import OpenSourceKeyframeGenerator
 
-app = FastAPI(title="BarLock Resident GPU Worker", version="0.2.0")
+app = FastAPI(title="BarLock Resident GPU Worker", version="0.4.0")
 WORKER_API_KEY = os.environ.get("BARLOCK_WORKER_KEY", "").strip()
 WEIGHTS_ROOT = os.environ.get("BARLOCK_WEIGHTS_ROOT", "/weights")
 WAN_REPO = os.environ.get("BARLOCK_WAN_REPO", "/opt/Wan2.2")
@@ -62,6 +62,7 @@ class TrainLoraRequest(BaseModel):
 
 class GenerateKeyframeRequest(BaseModel):
     artist: dict
+    co_artist: Optional[dict] = None
     shot: dict
     centroid_npy_b64: Optional[str] = None
     lower_sig_json: Optional[dict] = None
@@ -72,9 +73,12 @@ class GenerateKeyframeRequest(BaseModel):
 
 class RenderShotRequest(BaseModel):
     artist: dict
+    co_artist: Optional[dict] = None
     shot: dict
+    song_bpm: float = 120.0
     keyframe_b64: str
     vocal_wav_b64: Optional[str] = None
+    driver_mp4_b64: Optional[str] = None
     seed: int = 1247
     lora_scale: float = 0.88
     wider_retry: bool = False
@@ -167,11 +171,11 @@ def api_generate_keyframe(req: GenerateKeyframeRequest, authorization: Optional[
                 artist.wardrobe_looks = [
                     WardrobeLook(
                         look_id=shot.look_id or "L1",
-                        label="Look 1",
-                        headwear="baseball cap",
+                        label="Primary Artist Look",
+                        headwear=artist.hair_or_headwear_notes,
                         eyewear=artist.eyewear_style,
-                        garments="luxury streetwear jacket",
-                        jewelry="gold chain",
+                        garments=artist.wardrobe_notes or "authentic artist stage wardrobe",
+                        jewelry="",
                         anchor_paths=[str(ap)],
                     )
                 ]
@@ -180,13 +184,15 @@ def api_generate_keyframe(req: GenerateKeyframeRequest, authorization: Optional[
             if lp.exists():
                 artist.flux_lora_safetensors = str(lp)
 
-        inspector = ClipQualityInspector(artist)
+        co_prof = ArtistProfile(**req.co_artist) if req.co_artist else None
+        inspector = ClipQualityInspector(artist, co_artist=co_prof)
         if _kf_gen is None or _kf_gen.artist.flux_lora_safetensors != artist.flux_lora_safetensors:
             if _kf_gen is not None:
                 _kf_gen.unload()
-            _kf_gen = OpenSourceKeyframeGenerator(artist=artist, inspector=inspector, model_id_or_path=FLUX_MODEL)
+            _kf_gen = OpenSourceKeyframeGenerator(artist=artist, inspector=inspector, model_id_or_path=FLUX_MODEL, co_artist=co_prof)
         else:
             _kf_gen.artist = artist
+            _kf_gen.co_artist = co_prof
             _kf_gen.inspector = inspector
 
         out_jpg = str(td / f"{shot.shot_id}_kf.jpg")
@@ -203,6 +209,7 @@ def api_generate_keyframe(req: GenerateKeyframeRequest, authorization: Optional[
 def render_shot(req: RenderShotRequest, authorization: Optional[str] = Header(default=None)) -> dict:
     _check_auth(authorization)
     artist = ArtistProfile(**req.artist)
+    co_prof = ArtistProfile(**req.co_artist) if req.co_artist else None
     shot = ShotSpec(**req.shot)
 
     with tempfile.TemporaryDirectory() as tdir:
@@ -215,6 +222,11 @@ def render_shot(req: RenderShotRequest, authorization: Optional[str] = Header(de
             wav_path = str(td / "vocal.wav")
             Path(wav_path).write_bytes(base64.b64decode(req.vocal_wav_b64))
 
+        drv_path = None
+        if req.driver_mp4_b64:
+            drv_path = str(td / "driver.mp4")
+            Path(drv_path).write_bytes(base64.b64decode(req.driver_mp4_b64))
+
         out_mp4 = str(td / f"{shot.shot_id}.mp4")
         get_worker().render_raw_shot(
             artist=artist,
@@ -225,6 +237,9 @@ def render_shot(req: RenderShotRequest, authorization: Optional[str] = Header(de
             seed=req.seed,
             lora_scale=req.lora_scale,
             wider_retry=req.wider_retry,
+            driver_video_mp4=drv_path,
+            co_artist=co_prof,
+            song_bpm=req.song_bpm,
         )
         b64 = base64.b64encode(Path(out_mp4).read_bytes()).decode("ascii")
         return {"ok": True, "shot_id": shot.shot_id, "video_mp4_b64": b64}

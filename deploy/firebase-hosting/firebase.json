@@ -1,0 +1,16 @@
+{
+  "hosting": {
+    "site": "barlockstudio",
+    "public": "public",
+    "ignore": ["firebase.json", "**/.*", "**/node_modules/**"],
+    "rewrites": [
+      {
+        "source": "**",
+        "run": {
+          "serviceId": "barlock-studio",
+          "region": "us-central1"
+        }
+      }
+    ]
+  }
+}

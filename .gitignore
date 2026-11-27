@@ -4,6 +4,9 @@ __pycache__/
 dist/
 build/
 .venv/
+.pytest_cache/
+.firebase/
+**/hosting.*.cache
 projects/
 *.onnx
 *.safetensors
