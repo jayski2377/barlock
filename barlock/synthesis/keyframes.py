@@ -79,24 +79,40 @@ def _refine_head_identity_in_scene(
     a_det = engine.detect_primary_face(anchor_bgr, score_thr=0.38)
     if a_det is None:
         return None
+    a_bbox, a_kps, _ = a_det
+
+    # Neutralize colored studio rim-light casts (e.g. neon magenta/blue cheek stripes) on the anchor photo
+    anc_lab = cv2.cvtColor(anchor_bgr, cv2.COLOR_BGR2LAB).astype(np.float32)
+    nx0 = max(0, int(a_bbox[0] + 0.16 * a_bbox[2]))
+    nx1 = min(anchor_bgr.shape[1], int(a_bbox[0] + 0.42 * a_bbox[2]))
+    ny0 = max(0, int(a_bbox[1] + 0.50 * a_bbox[3]))
+    ny1 = min(anchor_bgr.shape[0], int(a_bbox[1] + 0.72 * a_bbox[3]))
+    if nx1 - nx0 > 6 and ny1 - ny0 > 6:
+        ref_a = float(np.median(anc_lab[ny0:ny1, nx0:nx1, 1]))
+        ref_b = float(np.median(anc_lab[ny0:ny1, nx0:nx1, 2]))
+        rim_cast = np.clip((ref_b - anc_lab[:, :, 2]) / 16.0, 0.0, 1.0) * np.clip((anc_lab[:, :, 1] - ref_a + 4.0) / 14.0, 0.0, 1.0)
+        anc_lab[:, :, 1] = anc_lab[:, :, 1] * (1.0 - 0.88 * rim_cast) + ref_a * (0.88 * rim_cast)
+        anc_lab[:, :, 2] = anc_lab[:, :, 2] * (1.0 - 0.92 * rim_cast) + ref_b * (0.92 * rim_cast)
+        anchor_bgr = cv2.cvtColor(np.clip(anc_lab, 0, 255).astype(np.uint8), cv2.COLOR_LAB2BGR)
 
     s_det = None
     if target_centroid is not None:
-        faces = engine.detect_all_faces(scene_bgr, score_thr=0.34)
+        from barlock.identity.vault import umeyama_align_112
+
+        faces = engine.detect_all_faces(scene_bgr, score_thr=0.52)
         if faces:
             best_sim = -2.0
             for fb, fk, fs in faces:
-                emb = engine.embed_aligned(scene_bgr, fk)
+                emb = engine.embed_aligned_112(umeyama_align_112(scene_bgr, fk))
                 sim = float(np.dot(emb, target_centroid))
                 if sim > best_sim:
                     best_sim = sim
                     s_det = (fb, fk, fs)
     if s_det is None:
-        s_det = engine.detect_primary_face(scene_bgr, score_thr=0.34)
+        s_det = engine.detect_primary_face(scene_bgr, score_thr=0.45)
     if s_det is None:
         return None
 
-    a_bbox, a_kps, _ = a_det
     s_bbox, s_kps, _ = s_det
     sh, sw = scene_bgr.shape[:2]
     ah, aw = anchor_bgr.shape[:2]
@@ -338,9 +354,9 @@ class OpenSourceKeyframeGenerator:
         lead_anchor_bgr = cv2.imread(self._pick_look_anchor(shot, prof=self.artist) or "") if is_duet else None
         co_anchor_bgr = cv2.imread(self._pick_look_anchor(shot, prof=self.co_artist) or "") if is_duet and self.co_artist else None
 
-        req_face_gate = 0.55 if (is_dance or is_artist_act) else (0.58 if has_lora else 0.68)
-        req_beard_gate = 0.62 if (is_artist_act or has_lora) else 0.70
-        lora_kw = {"scale": 1.20} if has_lora else None
+        req_face_gate = 0.64 if (is_dance or is_artist_act) else 0.68
+        req_beard_gate = 0.66 if is_artist_act else 0.70
+        lora_kw = {"scale": 1.15} if has_lora else None
 
         best_bgr: Optional[np.ndarray] = None
         best_meta: Optional[Dict[str, object]] = None
@@ -401,8 +417,8 @@ class OpenSourceKeyframeGenerator:
                     min_beard_score=req_beard_gate,
                     target_artist="feature" if is_feature else "lead",
                 )
-                # When Character LoRA is trained (`has_lora=True`), keep 100% pure 3D FLUX+LoRA anatomy (zero 2D cutout paste!).
-                need_head_lock = (not raw_gate["passed"]) and (anchor_bgr is not None) and (not has_lora)
+                # Try native 3D FLUX+LoRA first; if LoRA alone misses >=0.68 face lock on attempts 0..1, apply yaw-matched de-purpled head lock!
+                need_head_lock = (not raw_gate["passed"]) and (anchor_bgr is not None) and (not has_lora or attempt >= 2)
                 if need_head_lock and anchor_bgr is not None:
                     t_cent = self.inspector.co_centroid if (is_feature and self.inspector.co_centroid is not None) else self.inspector.centroid
                     refined = _refine_head_identity_in_scene(cand_bgr, anchor_bgr, self.inspector.engine, target_centroid=t_cent)
