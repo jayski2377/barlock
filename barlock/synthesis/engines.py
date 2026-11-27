@@ -819,7 +819,7 @@ class LocalGPUSynthWorker:
 
                 silent_artist_wav: Optional[str] = None
                 s2v_audio_arg = str(vocal_slice_wav)
-                if shot.kind == ShotKind.ARTIST_ACTION or shot.active_vocal_ratio < 0.08:
+                if shot.active_vocal_ratio < 0.01 and shot.kind != ShotKind.ARTIST_ACTION:
                     silent_artist_wav = str(Path(tempfile.gettempdir()) / f"silent_act_{shot.shot_id}_{seed}.wav")
                     sf.write(
                         silent_artist_wav,
