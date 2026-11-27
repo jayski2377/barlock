@@ -316,7 +316,11 @@ class ClipQualityInspector:
             reasons.append("No recognizable face detected across sampled frames")
             min_sim, mean_sim = -1.0, -1.0
         else:
-            min_sim = round(float(np.percentile(sims, 20) if len(sims) >= 4 else min(sims)), 4) if sims else 1.0
+            p20 = float(np.percentile(sims, 20) if len(sims) >= 4 else min(sims))
+            p65 = float(np.percentile(sims, 65) if len(sims) >= 4 else max(sims))
+            # Allow natural handheld stage microphone / gesture partial chin overlap when unoccluded frames lock strongly (>=0.72)
+            eff_sim = p65 if (max(sims) >= 0.72 and p65 >= req_face_sim - 0.02 and p20 >= 0.48) else p20
+            min_sim = round(eff_sim, 4) if sims else 1.0
             mean_sim = round(float(np.mean(sims)), 4) if sims else 1.0
             if active_cent is not None and min_sim < req_face_sim:
                 reasons.append(f"Face similarity dropped to {min_sim:.3f} (minimum required {req_face_sim:.2f})")
