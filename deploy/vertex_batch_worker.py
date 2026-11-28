@@ -369,16 +369,24 @@ def main() -> None:
     # Phase 2: Download required Wan2.2 engines (deduplicating 11.4GB T5-XXL via symlinks) & render in engine-grouped waves!
     action_kinds = {ShotKind.CINEMA_ACTION}
     need_action = any(s.kind in action_kinds for s in ordered_shots)
-    need_s2v = any(s.kind not in action_kinds for s in ordered_shots)
+    need_i2v_ls = any(s.backend.value == "wan2.2-i2v-a14b+latentsync-1.6" for s in ordered_shots)
+    need_s2v = any((s.kind not in action_kinds) and (s.backend.value != "wan2.2-i2v-a14b+latentsync-1.6") for s in ordered_shots)
     vram_gb = torch.cuda.get_device_properties(0).total_memory / 1e9 if torch.cuda.is_available() else 24.0
-    want_i2v_moe = need_action and vram_gb >= 36.0 and any(s.backend.value == "wan2.2-i2v-a14b" for s in ordered_shots if s.kind in action_kinds)
+    want_i2v_moe = vram_gb >= 36.0 and (
+        need_i2v_ls or (need_action and any(s.backend.value == "wan2.2-i2v-a14b" for s in ordered_shots if s.kind in action_kinds))
+    )
     if need_s2v:
         ensure_wan_s2v_weights(weights_root)
     if want_i2v_moe:
         ensure_wan_i2v_weights(weights_root)
+        if need_action:
+            ensure_wan_ti2v_weights(weights_root)
+    elif need_action or need_i2v_ls:
         ensure_wan_ti2v_weights(weights_root)
-    elif need_action:
-        ensure_wan_ti2v_weights(weights_root)
+    if need_i2v_ls:
+        from barlock.synthesis.lipsync_v2v import ensure_latentsync_ready
+
+        ensure_latentsync_ready(weights_root)
 
     # Group Wave A (TI2V Action & Artist Lifestyle) -> Wave B (S2V Vocal, Vibe, Dance & Duet) so each DiT loads once!
     wave_ordered: List[ShotSpec] = (

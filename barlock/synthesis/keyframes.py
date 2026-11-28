@@ -29,29 +29,62 @@ from barlock.synthesis.duet import harmonize_duet_subjects_onto_bg
 _SEG_MODEL = None
 
 ACTION_POSE_CLAUSES: Dict[str, str] = {
-    "rap_point_handheld": "in a dynamic three-quarter stance with full torso, both elbows, and expressive gesturing hands clearly inside the frame",
-    "rap_mic_crowd": "gripping a vintage stage microphone at chest height with both elbows and forearms inside the frame in live concert energy",
+    "rap_point_handheld": "in a dynamic asymmetric three-quarter rap stance with full torso, both elbows, and natural gesturing five-finger hands clearly inside the frame",
+    "rap_mic_crowd": "gripping a wireless stage microphone low at chest height (at least 4 inches below chin so full jawline and lips stay uncovered) while the other five-finger hand gestures naturally on the beat",
     "rap_chain_bounce": "in an athletic three-quarter stance with elbows inside the frame, one hand near gold collar chains, and expressive mid-bar energy",
-    "rap_arms_wide": "in a commanding low-angle hero stance with both arms and hands open wide inside the frame on the chorus hook",
+    "rap_arms_wide": "in a commanding low-angle hero stance with both arms and five-finger hands open naturally inside the frame on the chorus hook",
     "rap_profile_turn": "captured mid-turn from three-quarter profile toward the camera lens with natural shoulder and forearm motion inside the frame",
     "vocal_expressive_sway": "singing expressively into the scene light with natural torso poise and one hand raised gently at chest height with elbows in frame",
 }
 
 
+def strip_letterbox_bars_to_1080p(im: np.ndarray) -> np.ndarray:
+    """Remove accidental horizontal black letterbox bars while preserving exact 16:9 proportions (`1920x1080`)."""
+    h, w = im.shape[:2]
+    row_mean = im.mean(axis=(1, 2))
+    top = 0
+    while top < h // 3 and row_mean[top] < 8.5:
+        top += 1
+    bot = h - 1
+    while bot > (2 * h) // 3 and row_mean[bot] < 8.5:
+        bot -= 1
+    if top > 10 or (h - 1 - bot) > 10:
+        top = min(h // 3, top + 3)
+        bot = max((2 * h) // 3, bot - 3)
+        inner = im[top : bot + 1, :]
+        ih, iw = inner.shape[:2]
+        tw = int(round(ih * 16.0 / 9.0))
+        if tw <= iw:
+            x0 = (iw - tw) // 2
+            cropped = inner[:, x0 : x0 + tw]
+        else:
+            th = int(round(iw * 9.0 / 16.0))
+            y0 = (ih - th) // 2
+            cropped = inner[y0 : y0 + th, :]
+        return cv2.resize(cropped, (1920, 1080), interpolation=cv2.INTER_LANCZOS4)
+    return cv2.resize(im, (1920, 1080), interpolation=cv2.INTER_LANCZOS4)
+
+
 def enforce_forward_vehicle_physics(prompt: str) -> str:
-    """Prevent front-facing headlights from moving backward toward a background skyline (reverse-driving cars)."""
+    """Prevent reverse-driving cars AND prevent flashing brake-light artifacts on cruising highway shots."""
     low = (prompt or "").lower()
     has_vehicle = any(w in low for w in ("car", "coupe", "hellcat", "challenger", "suv", "g-wagon", "truck", "convertible", "lambo", "ferrari"))
     if not has_vehicle:
         return prompt
+    out = prompt
     if "front" in low and "headlight" in low and "toward" in low and "skyline" in low:
-        return (
-            prompt.replace("toward a glittering skyline", "advancing forward toward and past the backward-tracking camera lens while palm silhouettes and skyline lights streak backward behind")
+        out = (
+            out.replace("toward a glittering skyline", "advancing forward toward and past the backward-tracking camera lens while palm silhouettes and skyline lights streak backward behind")
             .replace("toward Vice City skyline", "advancing forward toward and past the backward-tracking camera lens while palm silhouettes and neon streetlamps streak backward behind")
         )
-    if "taillight" not in low and "toward the lens" not in low and "toward and past" not in low and "parked" not in low and "beside" not in low:
-        return f"{prompt.rstrip('. ')}, rear three-quarter pursuit view with glowing red taillights driving forward away from the camera."
-    return prompt
+    elif "taillight" not in low and "toward the lens" not in low and "toward and past" not in low and "parked" not in low and "beside" not in low:
+        out = f"{out.rstrip('. ')}, rear three-quarter pursuit view with glowing red taillights driving forward away from the camera."
+
+    low_out = out.lower()
+    is_cruising = any(w in low_out for w in ("cruis", "driving", "rolling", "glide", "pursuit", "causeway", "highway")) and "burnout" not in low_out
+    if is_cruising and "never braking" not in low_out:
+        out = f"{out.rstrip('. ')}, maintaining constant highway speed with steady unchanging red running taillight glow, never braking or flashing brake lights."
+    return out
 
 
 def _score_in_frame_arms(bgr: np.ndarray) -> float:
@@ -402,6 +435,7 @@ class OpenSourceKeyframeGenerator:
                             bgr = cv2.imdecode(np.frombuffer(pt.inline_data.data, dtype=np.uint8), cv2.IMREAD_COLOR)
                             if bgr is None:
                                 continue
+                            bgr = strip_letterbox_bars_to_1080p(bgr)
                             gate = self.inspector.inspect_keyframe_bgr(
                                 bgr,
                                 min_face_sim=req_face_gate,

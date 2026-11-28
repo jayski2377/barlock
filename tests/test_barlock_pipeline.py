@@ -761,6 +761,40 @@ class TestBarLockPipeline(unittest.TestCase):
         intro_prompt = compose_shot_prompt(rapper, intro_shot, film_look="gta6_vice")
         self.assertIn("calm composed intro vocals", intro_prompt.lower())
 
+        # Verify v0.8 pipeline defaults: steady cruising taillights, billowing smoke, and Two-Stage 27B MoE + 512p LatentSync vocal backend
+        from barlock.synthesis.keyframes import enforce_forward_vehicle_physics
+        from barlock.synthesis.lipsync_v2v import PermissiveDWPoseFaceDetector
+
+        cruise_p = enforce_forward_vehicle_physics("Matte-black Challenger Hellcat cruising down the dusk causeway")
+        self.assertIn("never braking or flashing brake lights", cruise_p)
+
+        det = PermissiveDWPoseFaceDetector(device="cpu")
+        bb, lm106 = det(np.zeros((360, 640, 3), dtype=np.uint8))
+        self.assertEqual(lm106.shape, (106, 2))
+        self.assertEqual(len(bb), 4)
+
+        v2v_shot = ShotSpec(
+            position=5,
+            shot_id="cm08_05",
+            kind=ShotKind.VOCAL_PERFORMANCE,
+            backend=SynthBackend.WAN_I2V_LATENTSYNC,
+            framing=FramingStyle.WAIST_UP,
+            section="Verse",
+            drum_energy=0.72,
+            title="Burnout Street Rap",
+            camera_motion="Dynamic 35mm push-in",
+            environment_prompt="billowing white burnout smoke behind him",
+            start_frame=0,
+            end_frame=75,
+            duration_frames=75,
+            start_sec=0.0,
+            end_sec=3.0,
+            duration_sec=3.0,
+        )
+        v2v_prompt = compose_shot_prompt(rapper, v2v_shot, film_look="gta6_vice")
+        self.assertIn("upper-torso bounce", v2v_prompt.lower())
+        self.assertIn("rap hand gestures", v2v_prompt.lower())
+
 
 if __name__ == "__main__":
     unittest.main()

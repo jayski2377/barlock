@@ -26,6 +26,7 @@ class FramingStyle(str, Enum):
 
 class SynthBackend(str, Enum):
     WAN_S2V_14B = "wan2.2-s2v-14b"
+    WAN_I2V_LATENTSYNC = "wan2.2-i2v-a14b+latentsync-1.6"
     INFINITETALK_14B = "infinitetalk-14b"
     WAN_ANIMATE_14B = "wan2.2-animate-14b"
     MULTITALK_14B = "meigen-multitalk-14b"

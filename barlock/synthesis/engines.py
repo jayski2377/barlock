@@ -149,7 +149,18 @@ def compose_shot_prompt(
     beard_txt = f" Keep {active_artist.facial_hair_notes} sharp and unchanged." if active_artist.facial_hair_notes else ""
     is_melodic = (active_artist.vocal_delivery or "").lower().strip() == "melodic_singing"
     voc_verb = "singing expressive melodic vocals" if is_melodic else "performing expressive rhythmic vocals"
-    if shot.drum_energy < 0.12 or shot.section.lower() == "intro":
+    if shot.backend == SynthBackend.WAN_I2V_LATENTSYNC:
+        if shot.drum_energy < 0.12 or shot.section.lower() == "intro":
+            perf_txt = (
+                "moving with relaxed confident upper-body swagger, natural shoulder shift, smooth head nod, "
+                "and anatomically clean five-finger hands"
+            )
+        else:
+            perf_txt = (
+                f"{voc_verb} with energetic upper-torso bounce, confident shoulder swagger, dynamic head nod on the beat, "
+                "and rhythmic anatomically clean five-finger rap hand gestures"
+            )
+    elif shot.drum_energy < 0.12 or shot.section.lower() == "intro":
         perf_txt = (
             "delivering calm composed intro vocals with subtle head nod, natural breathing, "
             "and steady anatomically clean five-finger hands resting naturally in place"
@@ -639,6 +650,18 @@ class LocalGPUSynthWorker:
             return [t.clone() for t in res_cpu]
 
         eng.text_encoder = _fast_i2v_t5
+        if vram_gb < 75.0 and hasattr(eng, "vae") and hasattr(eng.vae, "decode"):
+            _orig_i2v_vae_dec = eng.vae.decode
+
+            def _safe_i2v_vae_dec(*va, **vkw):
+                for ma in ("low_noise_model", "high_noise_model"):
+                    sm = getattr(eng, ma, None)
+                    if sm is not None:
+                        sm.to("cpu")
+                torch.cuda.empty_cache()
+                return _orig_i2v_vae_dec(*va, **vkw)
+
+            eng.vae.decode = _safe_i2v_vae_dec
         self._i2v_engine = eng
         return self._i2v_engine
 
@@ -953,6 +976,98 @@ class LocalGPUSynthWorker:
                 proc = subprocess.run(cmd, capture_output=True, text=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
                 if proc.returncode != 0:
                     raise RuntimeError(f"InfiniteTalk failed on {shot.shot_id}: {(proc.stderr or proc.stdout)[-500:]}")
+            elif shot.backend == SynthBackend.WAN_I2V_LATENTSYNC:
+                # Two-Stage Cinema Performance + 512x512 LatentSync 1.6 V2V Lip-Sync (zero S2V talking-head body stiffness!)
+                from PIL import Image
+                from barlock.synthesis.lipsync_v2v import run_latentsync_512_v2v
+
+                stage1_raw = str(Path(tempfile.gettempdir()) / f"bl_i2v_s1_{shot.shot_id}_{seed}.mp4")
+                stage1_25 = str(Path(tempfile.gettempdir()) / f"bl_i2v_25_{shot.shot_id}_{seed}.mp4")
+                exact_wav = str(Path(tempfile.gettempdir()) / f"bl_ls_wav_{shot.shot_id}_{seed}.wav")
+                ls_out = str(Path(tempfile.gettempdir()) / f"bl_ls_out_{shot.shot_id}_{seed}.mp4")
+                try:
+                    if (self.weights_root / "Wan2.2-I2V-A14B").exists():
+                        i2v = self._get_i2v_engine()
+                        img = Image.open(keyframe_jpg).convert("RGB")
+                        i2v_frames = min(81, max(49, _valid_wan_i2v_frames(int(math.ceil((shot.duration_sec + 0.12) * 16)))))
+                        with torch.no_grad():
+                            vid = i2v.generate(
+                                prompt,
+                                img,
+                                max_area=MAX_AREA_CONFIGS["1280*720"],
+                                frame_num=i2v_frames,
+                                shift=5.0,
+                                sample_solver="unipc",
+                                sampling_steps=16,
+                                guide_scale=5.0,
+                                seed=seed,
+                                offload_model=offload_flag,
+                            )
+                        self._save_wan_video_tensor(vid, stage1_raw, fps=16)
+                    else:
+                        ti2v = self._get_ti2v_engine()
+                        img = Image.open(keyframe_jpg).convert("RGB")
+                        ti2v_fps = int(getattr(getattr(ti2v, "config", None), "sample_fps", 24))
+                        ti2v_frames = _valid_wan_i2v_frames(int(math.ceil((shot.duration_sec + 0.12) * ti2v_fps)))
+                        with torch.no_grad():
+                            vid = ti2v.generate(
+                                input_prompt=prompt,
+                                img=img,
+                                max_area=704 * 1280,
+                                frame_num=min(97, max(49, ti2v_frames)),
+                                shift=5.0,
+                                sample_solver="unipc",
+                                sampling_steps=20,
+                                guide_scale=5.0,
+                                seed=seed,
+                                offload_model=offload_flag,
+                            )
+                        self._save_wan_video_tensor(vid, stage1_raw, fps=ti2v_fps)
+
+                    # Free 27B MoE DiT from VRAM so LatentSync-1.6 (512x512) has full GPU headroom
+                    self._unload_heavy_dit(keep="none")
+
+                    # Convert Stage-1 cinema clip to 1920x1080 @ 25fps with +0.20s clone pad so video_frames >= whisper_chunks (never ping-pongs!)
+                    vf_s1 = "scale=1920:1080:flags=lanczos,fps=25,tpad=stop_mode=clone:stop_duration=0.20,format=yuv420p"
+                    subprocess.run(
+                        [
+                            self.ff, "-nostdin", "-loglevel", "error", "-y", "-i", stage1_raw,
+                            "-vf", vf_s1, "-an", "-c:v", "libx264", "-preset", "fast", "-crf", "14", stage1_25,
+                        ],
+                        check=True,
+                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                    )
+
+                    has_voc = bool(
+                        vocal_slice_wav
+                        and os.path.exists(vocal_slice_wav)
+                        and (shot.active_vocal_ratio >= 0.01 or len(shot.words) > 0)
+                    )
+                    if has_voc and vocal_slice_wav:
+                        # Slice exact shot.duration_sec (0.0s extra pad) so whisper_chunks == shot.duration_frames
+                        src_w, _ = librosa.load(vocal_slice_wav, sr=16000, mono=True)
+                        tgt_samples = int(round(shot.duration_sec * 16000))
+                        if len(src_w) >= tgt_samples:
+                            src_w = src_w[:tgt_samples]
+                        else:
+                            src_w = np.pad(src_w, (0, tgt_samples - len(src_w)))
+                        sf.write(exact_wav, src_w.astype(np.float32), 16000, subtype="PCM_16")
+                        run_latentsync_512_v2v(
+                            video_25fps_mp4=stage1_25,
+                            vocal_16k_wav=exact_wav,
+                            out_mp4=ls_out,
+                            weights_root=self.weights_root,
+                            inference_steps=25,
+                            guidance_scale=1.6,
+                            seed=seed,
+                        )
+                        shutil.move(ls_out, tmp_raw)
+                    else:
+                        shutil.move(stage1_25, tmp_raw)
+                finally:
+                    for tp in (stage1_raw, stage1_25, exact_wav, ls_out):
+                        if os.path.exists(tp):
+                            os.remove(tp)
             else:
                 # Primary engine: Resident in-memory `Wan2.2-S2V-14B` Native Vocal-to-Video (supports `pose_video` for dance cuts!)
                 s2v = self._get_s2v_engine()

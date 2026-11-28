@@ -15,7 +15,7 @@ BarLock (`v0.5.0`) solves all five problems on 100% commercial-safe open-weight 
 
 1. Conversational Creative Director & Social Link Intake (`Gemini` / `Ollama` + public `oEmbed`/`OpenGraph`) lets artists upload audio and photos or paste Spotify, YouTube, TikTok, Instagram, SoundCloud, or Suno links, then chat in plain English about their genre, culture, VIP party cast, wardrobe, dance choreography, or featured duet partner.
 2. Five-stem dry solo vocal isolation (`BS-RoFormer`, `Mel-Band-RoFormer DeReverb`, and `Demucs-FT`) and 20ms mouth-sound alignment (`faster-whisper` and `torchaudio MMS_FA`) mark exact `M`, `B`, and `P` lip closures across the full song.
-3. Built-In Real-Human Performance Motion Library + 15-Second Camera Vibe Capture (`dw-ll_ucoco_384.onnx` 133-point `AAPose` retargeting + `Wan2.2-S2V-14B` pose drive + `Wan2.2-Animate-14B`) drives authentic shoulder bounce, torso lean, expressive hand gestures, and 6 full-body genre dance styles locked to the song's BPM, or transfers an artist's own 15-second phone/webcam vibe directly onto a 35mm cinema set.
+3. Two-Stage Cinema Body Motion & 512p Lip Sync (`Wan2.2-I2V-A14B` 27B MoE + `ByteDance/LatentSync-1.6` 512p + `dw-ll_ucoco_384.onnx` 133-point `AAPose` + `Wan2.2-Animate-14B`) generates active torso swagger, shoulder bounce, natural five-finger rap hand gestures, billowing background smoke, and steady cruising vehicle lights first as a pure cinema performance, then syncs the mouth and lower jaw at 512x512 resolution without stiffening the performer's body.
 4. Dynamic Hit-Video Story Pacing & Dedicated 720p 24fps Action Engine (`Wan2.2-TI2V-5B` + `Wan2.2-I2V-A14B`) interleaves vocal hooks with non-singing artist lifestyle motion (walking toward tracking cameras, stepping out of cars, VIP lounges), crowd/co-star scenes, and sweeping B-roll.
 5. Crowd-Safe Multi-Face Identity Lock & Multi-Singer Duet Mode (`YuNet` + `AuraFace-v1` target matching + `MeiGen-MultiTalk`) locks the artist's face, jawline beard, and headwear even inside packed club crowds, plus dual-locked `16:9` duet two-shots.
 6. Neural 1080p super-resolution (`RealESRGAN_x2plus`), beat-reactive 808 & downbeat camera micro-punch and flash polish, unified master film grading (`35mm Kodak`, `16mm Vintage`, `Golden Hour`, `Neon Noir`, `Crisp 4K`), and serverless scale-to-zero multi-region A100 cloud GPU fulfillment.
@@ -29,7 +29,7 @@ BarLock (`v0.5.0`) solves all five problems on 100% commercial-safe open-weight 
 | Transcription & 20ms Alignment | `faster-whisper` + `torchaudio.pipelines.MMS_FA` | MIT / BSD-2-Clause |
 | Face Detection & Embeddings | `OpenCV YuNet` + `fal/AuraFace-v1` (`glintr100.onnx`) | MIT / Apache-2.0 |
 | Character Training & Starting Frames | `unsloth/FLUX.1-schnell` + `peft` LoRA + `deeplabv3_resnet50` | Apache-2.0 / BSD-3-Clause |
-| Vocal, Dance & Multi-Singer Video | `Wan-AI/Wan2.2-S2V-14B` + `Wan2.2-Animate-14B` + `MeiGen-MultiTalk` + `InfiniteTalk` | Apache-2.0 |
+| Vocal, Dance & Multi-Singer Video | `Wan-AI/Wan2.2-I2V-A14B` (27B MoE) + `ByteDance/LatentSync-1.6` (512p) + `Wan2.2-S2V-14B` + `Wan2.2-Animate-14B` + `MeiGen-MultiTalk` | Apache-2.0 |
 | Neural Super-Resolution & Film Grade | `spandrel` + `RealESRGAN_x2plus.pth` + `FFmpeg` | MIT / BSD-3-Clause |
 
 ## Quickstart

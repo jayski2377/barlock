@@ -115,9 +115,9 @@ def beat_reactive_fx_filter(
     beat_events: Optional[Sequence[BeatEvent]] = None,
     genre: str = "",
 ) -> str:
-    """Return zero-jitter Lanczos 1080p scale + subtle cut-entry anamorphic rolloff (no whole-pixel crop wobble)."""
+    """Return zero-jitter Lanczos 1080p scale + subtle cut-entry anamorphic rolloff (skip flash on calm Intro)."""
     low_g = (genre or "").lower()
-    calm = any(k in low_g for k in ("ballad", "gospel", "acoustic", "folk"))
+    calm = any(k in low_g for k in ("ballad", "gospel", "acoustic", "folk")) or shot.section.lower() == "intro" or shot.drum_energy < 0.12
     clean_scale = "scale=1920:1080:flags=lanczos"
     if calm:
         return clean_scale

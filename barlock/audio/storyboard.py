@@ -90,8 +90,8 @@ LYRIC_CINEMA_WORLDS: List[Dict[str, object]] = [
     {
         "keywords": {"burn", "tire", "drift", "spin", "intersection", "corner", "block", "side"},
         "title": "Midnight Intersection Tire Smoke",
-        "vocal_env": "framed in front of swirling backlit tire smoke and warm halogen headlamp beams at a closed midnight warehouse intersection",
-        "action_env": "dynamic low-angle cinema tracking shot of a dark muscle coupe carving a clean drift arc through glowing amber tire smoke",
+        "vocal_env": "framed in front of thick white burnout tire smoke actively billowing, curling, and rising across a closed midnight warehouse intersection lit by warm halogen headlamp beams",
+        "action_env": "dynamic low-angle cinema tracking shot of a dark muscle coupe carving a clean drift arc through billowing amber tire smoke",
     },
 ]
 
