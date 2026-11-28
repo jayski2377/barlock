@@ -17,7 +17,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /opt
 RUN git clone --depth 1 https://github.com/Wan-Video/Wan2.2.git /opt/Wan2.2 && \
-    git clone --depth 1 https://github.com/MeiGen-AI/MultiTalk.git /opt/MultiTalk
+    git clone --depth 1 https://github.com/MeiGen-AI/MultiTalk.git /opt/MultiTalk && \
+    git clone --depth 1 https://github.com/ByteDance/LatentSync.git /opt/LatentSync
 
 WORKDIR /app
 RUN pip install --no-cache-dir --upgrade pip && \
@@ -34,6 +35,11 @@ RUN pip install --no-cache-dir --upgrade pip && \
       "torchaudio" \
       "onnxruntime>=1.19.0" \
       "imageio>=2.34.0" \
+      "imageio-ffmpeg>=0.5.1" \
+      "ffmpeg-python>=0.2.0" \
+      "omegaconf>=2.3.0" \
+      "kornia>=0.7.3" \
+      "matplotlib>=3.7.0" \
       "decord>=0.6.0" \
       "einops>=0.8.0" \
       "easydict>=1.13" \

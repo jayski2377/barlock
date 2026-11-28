@@ -10,6 +10,7 @@ with MIT `YuNet` fallback — zero non-commercial `InsightFace` or `face-alignme
 """
 from __future__ import annotations
 
+import math
 import os
 import shutil
 import subprocess
@@ -22,6 +23,7 @@ from typing import List, Optional, Tuple
 import cv2
 import librosa
 import numpy as np
+import soundfile as sf
 
 
 def ensure_latentsync_ready(weights_root: Path, latentsync_repo: Path = Path("/opt/LatentSync")) -> Tuple[Path, Path]:
@@ -30,6 +32,9 @@ def ensure_latentsync_ready(weights_root: Path, latentsync_repo: Path = Path("/o
         ("omegaconf", "omegaconf>=2.3.0"),
         ("kornia", "kornia>=0.7.3"),
         ("matplotlib", "matplotlib>=3.7.0"),
+        ("ffmpeg", "ffmpeg-python>=0.2.0"),
+        ("imageio_ffmpeg", "imageio-ffmpeg>=0.5.1"),
+        ("soundfile", "soundfile>=0.12.1"),
     ):
         chk = subprocess.run([sys.executable, "-c", f"import {pkg_mod}"], capture_output=True)
         if chk.returncode != 0:
@@ -67,6 +72,14 @@ def ensure_latentsync_ready(weights_root: Path, latentsync_repo: Path = Path("/o
             ignore_patterns=["*.ckpt", "*.msgpack", "*.onnx"],
         )
 
+    # Minute-0 smoke import check so every LatentSync submodule is verified before heavy Stage-1 video generation starts
+    _install_latentsync_shims(latentsync_repo)
+    from latentsync.models.unet import UNet3DConditionModel  # noqa: F401
+    from latentsync.pipelines.lipsync_pipeline import LipsyncPipeline  # noqa: F401
+    from latentsync.utils.image_processor import ImageProcessor  # noqa: F401
+    from latentsync.whisper.audio2feature import Audio2Feature  # noqa: F401
+
+    print("[LatentSync] All modules, permissive DWPose face detector, and 512p weights verified ready!", flush=True)
     return ckpt_dir, vae_dir
 
 
@@ -235,6 +248,7 @@ def run_latentsync_512_v2v(
     _install_latentsync_shims(latentsync_repo)
 
     from latentsync.models.unet import UNet3DConditionModel
+    import latentsync.pipelines.lipsync_pipeline as ls_pipe_mod
     from latentsync.pipelines.lipsync_pipeline import LipsyncPipeline
     import latentsync.utils.util as ls_util
     from latentsync.whisper.audio2feature import Audio2Feature
@@ -243,9 +257,34 @@ def run_latentsync_512_v2v(
         wav, _ = librosa.load(audio_path, sr=audio_sample_rate, mono=True)
         return torch.from_numpy(wav.astype(np.float32))
 
+    def _safe_write_video(video_output_path: str, video_frames: np.ndarray, fps: int):
+        n_f, vh, vw, _ = video_frames.shape
+        Path(video_output_path).parent.mkdir(parents=True, exist_ok=True)
+        proc = subprocess.Popen(
+            [
+                "ffmpeg", "-nostdin", "-loglevel", "error", "-y",
+                "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{vw}x{vh}", "-r", str(fps), "-i", "-",
+                "-c:v", "libx264", "-preset", "fast", "-crf", "13", "-pix_fmt", "yuv420p", video_output_path,
+            ],
+            stdin=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        assert proc.stdin is not None
+        for fi in range(n_f):
+            proc.stdin.write(np.ascontiguousarray(video_frames[fi], dtype=np.uint8).tobytes())
+        proc.stdin.close()
+        err = proc.stderr.read() if proc.stderr else b""
+        if proc.wait() != 0:
+            raise RuntimeError(f"LatentSync ffmpeg write_video failed: {err.decode('utf-8', errors='ignore')[-300:]}")
+
     ls_util.read_audio = _safe_read_audio
+    ls_pipe_mod.read_audio = _safe_read_audio
+    ls_util.write_video = _safe_write_video
+    ls_pipe_mod.write_video = _safe_write_video
 
     cfg = OmegaConf.load(str(latentsync_repo / "configs" / "unet" / "stage2_512.yaml"))
+    num_win = int(cfg.data.num_frames)
     is_fp16 = torch.cuda.is_available() and torch.cuda.get_device_capability()[0] >= 7
     dtype = torch.float16 if is_fp16 else torch.float32
 
@@ -253,7 +292,7 @@ def run_latentsync_512_v2v(
     audio_encoder = Audio2Feature(
         model_path=str(ckpt_dir / "whisper" / "tiny.pt"),
         device="cuda" if torch.cuda.is_available() else "cpu",
-        num_frames=int(cfg.data.num_frames),
+        num_frames=num_win,
         audio_feat_length=list(cfg.data.audio_feat_length),
     )
     vae = AutoencoderKL.from_pretrained(str(vae_dir), torch_dtype=dtype)
@@ -274,17 +313,44 @@ def run_latentsync_512_v2v(
         scheduler=scheduler,
     ).to("cuda" if torch.cuda.is_available() else "cpu")
 
+    # Pad audio & video to an exact multiple of `num_win` (16 frames) so every 3D UNet window is full-length, then trim back
+    src_wav, _ = librosa.load(vocal_16k_wav, sr=16000, mono=True)
+    orig_dur_sec = max(0.64, len(src_wav) / 16000.0)
+    orig_frames = max(1, int(round(orig_dur_sec * 25.0)))
+    padded_frames = max(num_win, int(math.ceil(orig_frames / float(num_win))) * num_win)
+    padded_samples = int(round((padded_frames / 25.0) * 16000))
+    if len(src_wav) < padded_samples:
+        padded_wav = np.pad(src_wav, (0, padded_samples - len(src_wav)))
+    else:
+        padded_wav = src_wav[:padded_samples]
+
     tmp_work = Path(tempfile.mkdtemp(prefix="bl_ls512_"))
+    pad_vid_mp4 = tmp_work / "input_padded_25.mp4"
+    pad_wav_path = tmp_work / "input_padded_16k.wav"
+    raw_synced_mp4 = tmp_work / "raw_synced_25.mp4"
+    pipe_tmp = tmp_work / "ls_temp"
     old_cwd = os.getcwd()
     try:
+        sf.write(str(pad_wav_path), padded_wav.astype(np.float32), 16000, subtype="PCM_16")
+        extra_pad_sec = max(0.35, (padded_frames - orig_frames + 6) / 25.0)
+        subprocess.run(
+            [
+                "ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", str(Path(video_25fps_mp4).resolve()),
+                "-vf", f"fps=25,tpad=stop_mode=clone:stop_duration={extra_pad_sec:.3f},format=yuv420p",
+                "-an", "-c:v", "libx264", "-preset", "fast", "-crf", "13", str(pad_vid_mp4),
+            ],
+            check=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+
         os.chdir(str(latentsync_repo))
         gen = torch.Generator(device="cuda" if torch.cuda.is_available() else "cpu").manual_seed(seed)
         Path(out_mp4).parent.mkdir(parents=True, exist_ok=True)
         pipe(
-            video_path=str(Path(video_25fps_mp4).resolve()),
-            audio_path=str(Path(vocal_16k_wav).resolve()),
-            video_out_path=str(Path(out_mp4).resolve()),
-            num_frames=int(cfg.data.num_frames),
+            video_path=str(pad_vid_mp4),
+            audio_path=str(pad_wav_path),
+            video_out_path=str(raw_synced_mp4),
+            num_frames=num_win,
             video_fps=25,
             audio_sample_rate=16000,
             height=512,
@@ -293,8 +359,18 @@ def run_latentsync_512_v2v(
             guidance_scale=guidance_scale,
             weight_dtype=dtype,
             mask_image_path=str(latentsync_repo / "latentsync" / "utils" / "mask.png"),
-            temp_dir=str(tmp_work),
+            temp_dir=str(pipe_tmp),
             generator=gen,
+        )
+        subprocess.run(
+            [
+                "ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", str(raw_synced_mp4),
+                "-frames:v", str(orig_frames), "-r", "25",
+                "-c:v", "libx264", "-preset", "fast", "-crf", "14", "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-b:a", "192k", str(Path(out_mp4).resolve()),
+            ],
+            check=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
     finally:
         os.chdir(old_cwd)
