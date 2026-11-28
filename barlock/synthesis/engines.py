@@ -1118,7 +1118,7 @@ class LocalGPUSynthWorker:
                             out_mp4=ls_out,
                             weights_root=self.weights_root,
                             inference_steps=25,
-                            guidance_scale=1.6,
+                            guidance_scale=1.38,
                             seed=seed,
                         )
                         shutil.move(ls_out, tmp_raw)

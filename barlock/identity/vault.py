@@ -302,16 +302,16 @@ def inspect_headwear_region(bgr: np.ndarray, bbox_xywh: np.ndarray) -> Dict[str,
 
 
 def measure_mouth_aperture(aligned_112: np.ndarray) -> float:
-    """Measure true inter-lip opening (oral cavity shadow + exposed teeth contrast) strictly below the mustache."""
-    # Central vermilion/inter-lip slit `y=88..101, x=45..67` avoids upper mustache (`y=74..85`)!
-    slit_bgr = aligned_112[88:101, 45:67]
+    """Measure true inter-lip opening strictly along canonical mouth line `y=92.4` (never touching mustache `y<86` or chin goatee `y>=97`)."""
+    slit_bgr = aligned_112[89:96, 46:66]
     lab = cv2.cvtColor(slit_bgr, cv2.COLOR_BGR2LAB).astype(np.float32)
     L = lab[:, :, 0]
-    A = lab[:, :, 1]  # Redness (`A` is high on closed pink/red lips, low on white teeth & dark oral cavity!)
-    # Closed lips have uniform warm `L` + high `A`; open mouth introduces dark inner cavity (`low L`) + white teeth (`low A, high L`) + high vertical std!
-    l_span = float(np.percentile(L, 90) - np.percentile(L, 10)) / 140.0
-    low_red_ratio = float(np.mean((A < 134.0) | (L < 45.0)))
-    return float(round(np.clip(0.55 * l_span + 0.45 * low_red_ratio, 0.0, 1.0), 4))
+    A = lab[:, :, 1]
+    # True oral opening creates a dark inner horizontal trough (`min row L` vs `outer lip L`) or bright low-redness teeth
+    row_L = np.mean(L, axis=1)
+    trough_depth = float(max(0.0, np.max(row_L) - np.min(row_L))) / 95.0
+    teeth_or_cavity = float(np.mean(((L > 145.0) & (A < 133.0)) | (L < 38.0)))
+    return float(round(np.clip(0.60 * trough_depth + 0.40 * teeth_or_cavity, 0.0, 1.0), 4))
 
 
 def build_artist_vault(
