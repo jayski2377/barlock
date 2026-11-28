@@ -840,10 +840,11 @@ class LocalGPUSynthWorker:
                                 init_first_frame=True,
                             )
                         self._save_wan_video_tensor(vid, tmp_raw, fps=sample_fps)
+                        rendered_action = True
                     finally:
                         if os.path.exists(silent_wav):
                             os.remove(silent_wav)
-                else:
+                if not rendered_action:
                     raise FileNotFoundError(f"No Wan2.2 weights found in {self.weights_root}")
 
             elif (
