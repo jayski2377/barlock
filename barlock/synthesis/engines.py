@@ -795,11 +795,12 @@ class LocalGPUSynthWorker:
 
                         img = Image.open(keyframe_jpg).convert("RGB")
                         i2v_frames = min(81, max(49, _valid_wan_i2v_frames(int(math.ceil((shot.duration_sec + 0.08) * 16)))))
+                        i2v_area = (1152 * 648) if (vram_gb < 45.0 and i2v_frames > 69) else MAX_AREA_CONFIGS["1280*720"]
                         with torch.no_grad():
                             vid = i2v.generate(
                                 prompt,
                                 img,
-                                max_area=MAX_AREA_CONFIGS["1280*720"],
+                                max_area=i2v_area,
                                 frame_num=i2v_frames,
                                 shift=5.0,
                                 sample_solver="unipc",
@@ -990,11 +991,12 @@ class LocalGPUSynthWorker:
                         i2v = self._get_i2v_engine()
                         img = Image.open(keyframe_jpg).convert("RGB")
                         i2v_frames = min(81, max(49, _valid_wan_i2v_frames(int(math.ceil((shot.duration_sec + 0.12) * 16)))))
+                        i2v_area = (1152 * 648) if (vram_gb < 45.0 and i2v_frames > 69) else MAX_AREA_CONFIGS["1280*720"]
                         with torch.no_grad():
                             vid = i2v.generate(
                                 prompt,
                                 img,
-                                max_area=MAX_AREA_CONFIGS["1280*720"],
+                                max_area=i2v_area,
                                 frame_num=i2v_frames,
                                 shift=5.0,
                                 sample_solver="unipc",
