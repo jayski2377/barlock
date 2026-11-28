@@ -128,11 +128,18 @@ class PermissiveDWPoseFaceDetector:
     def detect_landmarks3_rgb(self, image_rgb: np.ndarray) -> np.ndarray:
         h, w = image_rgb.shape[:2]
 
-        # Pass 1: Wide 3:4 body+head pass anchored on foreground performer's torso so smoke/walls/dancers are impossible
-        w1 = max(int(round(h * 1.14 * 0.75)), int(round(w * 0.88)))
-        h1 = int(round(w1 / 0.75))
-        cx1 = int(round(w * float(np.clip(self._subj_cx_norm, 0.25, 0.75))))
-        cy1 = h // 2
+        # Pass 1: Isolate ONLY the primary foreground artist (narrow center column on f=0, then tight head-tracking window on f>=1
+        # so background club dancers/crowds next to the artist's shoulders can NEVER pull DWPose SimCC peaks sideways!)
+        if self._last_lm3 is None or self._init_span is None:
+            w1 = int(round(w * 0.44))
+            h1 = min(int(round(h * 0.92)), int(round(w1 / 0.75)))
+            w1 = int(round(h1 * 0.75))
+            cx1, cy1 = w // 2, int(round(h * 0.40))
+        else:
+            w1 = int(round(np.clip(self._init_span * 4.4, 280.0, w * 0.46)))
+            h1 = int(round(w1 / 0.75))
+            cx1 = int(round(np.clip(self._last_lm3[2, 0], w1 * 0.4, w - w1 * 0.4)))
+            cy1 = int(round(np.clip(self._last_lm3[2, 1], h1 * 0.35, h - h1 * 0.35)))
         px1, py1, c1 = self._run_dwpose_window(image_rgb, cx1 - w1 // 2, cy1 - h1 // 2, w1, h1)
 
         # COCO-WholeBody 133: 0=nose, 1=left_eye(viewer right), 2=right_eye(viewer left), 5=l_sh, 6=r_sh
@@ -193,25 +200,37 @@ class PermissiveDWPoseFaceDetector:
         )
         lm3 = np.stack([pt_l, pt_r, pt_n], axis=0).astype(np.float32) if fine_ok else body_lm3
 
-        # Enforce smooth frame-to-frame scale & translation bounds so 1-frame outliers can NEVER jump
-        cur_span = max(20.0, float(np.hypot(*(lm3[1] - lm3[0]))))
+        # Enforce rigid orthogonal brow-to-nose geometry & +-15 deg roll bound so multi-person crowds NEVER shear the jaw!
+        brow_mid = 0.5 * (lm3[0] + lm3[1])
+        eye_vec = lm3[1] - lm3[0]
+        cur_span = max(22.0, float(np.hypot(eye_vec[0], eye_vec[1])))
+        roll_rad = float(np.clip(math.atan2(float(eye_vec[1]), max(8.0, float(eye_vec[0]))), -0.26, 0.26))
         if self._init_span is None:
             self._init_span = cur_span
         else:
-            min_s, max_s = 0.72 * self._init_span, 1.42 * self._init_span
-            if not (min_s <= cur_span <= max_s):
-                tgt_s = float(np.clip(cur_span, min_s, max_s))
-                ctr = np.mean(lm3, axis=0, keepdims=True)
-                lm3 = ctr + (lm3 - ctr) * (tgt_s / cur_span)
-                cur_span = tgt_s
+            cur_span = float(np.clip(cur_span, 0.80 * self._init_span, 1.28 * self._init_span))
+
+        ux, uy = math.cos(roll_rad), math.sin(roll_rad)
+        nx_perp, ny_perp = -uy, ux  # downward perpendicular to brow line
+        nose_vec = lm3[2] - brow_mid
+        nose_drop = float(np.clip(nose_vec[0] * nx_perp + nose_vec[1] * ny_perp, 0.34 * cur_span, 0.56 * cur_span))
+        nose_yaw = float(np.clip(nose_vec[0] * ux + nose_vec[1] * uy, -0.14 * cur_span, 0.14 * cur_span))
+        lm3 = np.array(
+            [
+                [brow_mid[0] - 0.5 * cur_span * ux, brow_mid[1] - 0.5 * cur_span * uy],
+                [brow_mid[0] + 0.5 * cur_span * ux, brow_mid[1] + 0.5 * cur_span * uy],
+                [brow_mid[0] + nose_yaw * ux + nose_drop * nx_perp, brow_mid[1] + nose_yaw * uy + nose_drop * ny_perp],
+            ],
+            dtype=np.float32,
+        )
 
         if self._last_lm3 is not None:
             delta = np.mean(lm3, axis=0) - np.mean(self._last_lm3, axis=0)
             d_norm = float(np.hypot(delta[0], delta[1]))
-            max_step = max(12.0, 0.22 * cur_span)
+            max_step = max(10.0, 0.18 * cur_span)
             if d_norm > max_step:
                 lm3 = self._last_lm3 + (lm3 - self._last_lm3) * (max_step / d_norm)
-            lm3 = 0.32 * self._last_lm3 + 0.68 * lm3
+            lm3 = 0.35 * self._last_lm3 + 0.65 * lm3
 
         self._last_lm3 = lm3.copy()
 

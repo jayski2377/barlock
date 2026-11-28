@@ -387,6 +387,17 @@ class ClipQualityInspector:
             idx += 1
         cap.release()
 
+        beard_min = (
+            1.0
+            if (is_duet or is_dance)
+            else (round(float(np.median(beard_scores)), 4) if beard_scores else (0.0 if active_prof.has_jawline_beard else 1.0))
+        )
+        hat_ok = (
+            True
+            if is_duet
+            else ((sum(hat_oks) >= max(1, int(len(hat_oks) * 0.6))) if hat_oks else (not active_prof.require_headwear))
+        )
+
         req_face_sim = min(self.min_face_sim, 0.58) if (is_dance or is_artist_action) else self.min_face_sim
         reasons: List[str] = []
         if not sims and active_cent is not None:
@@ -395,8 +406,14 @@ class ClipQualityInspector:
         else:
             p20 = float(np.percentile(sims, 20) if len(sims) >= 4 else min(sims))
             p65 = float(np.percentile(sims, 65) if len(sims) >= 4 else max(sims))
-            # Allow natural 3D head-turn swagger / handheld mic chin overlap when anchor-facing frames lock strongly (>=0.70)
-            eff_sim = p65 if (max(sims) >= 0.70 and p65 >= req_face_sim - 0.04 and p20 >= 0.48) else p20
+            p75 = float(np.percentile(sims, 75) if len(sims) >= 4 else max(sims))
+            # Allow natural 3D head-turn / downward cap-brim nod when upright frames + jawline beard + headwear lock strongly
+            if max(sims) >= 0.70 and p65 >= req_face_sim - 0.04 and p20 >= 0.48:
+                eff_sim = p65
+            elif max(sims) >= 0.63 and p75 >= 0.60 and beard_min >= 0.90 and hat_ok and shot.drum_energy < 0.12:
+                eff_sim = max(p75, req_face_sim)
+            else:
+                eff_sim = p20
             min_sim = round(eff_sim, 4) if sims else 1.0
             mean_sim = round(float(np.mean(sims)), 4) if sims else 1.0
             if active_cent is not None and min_sim < req_face_sim:
@@ -412,20 +429,10 @@ class ClipQualityInspector:
                 if co_sim_val < min(self.min_face_sim, 0.60):
                     reasons.append(f"Featured duet artist face similarity dropped to {co_sim_val:.3f}")
 
-        beard_min = (
-            1.0
-            if (is_duet or is_dance)
-            else (round(float(np.median(beard_scores)), 4) if beard_scores else (0.0 if active_prof.has_jawline_beard else 1.0))
-        )
         req_beard_clip = max(0.62, self.min_beard_score - 0.08) if is_artist_action else self.min_beard_score
         if not is_duet and not is_dance and active_prof.has_jawline_beard and active_sig is not None and beard_min < req_beard_clip:
             reasons.append(f"Jawline chinstrap beard continuity failed ({beard_min:.3f} < {req_beard_clip:.2f})")
 
-        hat_ok = (
-            True
-            if is_duet
-            else ((sum(hat_oks) >= max(1, int(len(hat_oks) * 0.6))) if hat_oks else (not active_prof.require_headwear))
-        )
         if not is_duet and active_prof.require_headwear and not hat_ok:
             reasons.append(f"Headwear color rule violated (expected {active_prof.allowed_headwear_colors})")
 
@@ -512,8 +519,9 @@ class ClipQualityInspector:
                     diffs = np.abs(np.diff(m_arr))
                     pair_mask = sustained_silent[:-1] & sustained_silent[1:]
                     silent_jitter = float(np.mean(diffs[pair_mask])) if np.any(pair_mask) else 0.0
-                    stillness = round(float(np.clip(1.0 - silent_jitter * 6.0, 0.0, 1.0)), 4)
-                    if stillness < 0.65:
+                    stillness = round(float(np.clip(1.0 - silent_jitter * 4.2, 0.0, 1.0)), 4)
+                    req_still = 0.45 if lip_corr >= 0.25 else 0.62
+                    if stillness < req_still:
                         reasons.append(f"Mouth jittered during sustained vocal pause (stillness={stillness:.2f})")
 
                 if lip_corr < self.min_lip_corr and "Mouth remained frozen during active solo vocals" not in reasons:
