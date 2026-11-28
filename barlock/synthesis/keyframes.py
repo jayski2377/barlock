@@ -14,6 +14,7 @@ AND enforces an in-memory 3-Gate Biometric Acceptance Loop (`Crowd-Safe AuraFace
 from __future__ import annotations
 
 import gc
+import os
 from pathlib import Path
 from typing import Dict, Optional, Tuple
 
