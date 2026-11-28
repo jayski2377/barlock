@@ -84,12 +84,12 @@ def score_hand_integrity(clip_mp4_path: str, sample_stride: int = 5) -> float:
             break
         if idx % sample_stride == 0:
             h, w = bgr.shape[:2]
-            pose = extract_frame_aapose(bgr, allow_download=False)
+            pose = extract_frame_aapose(bgr, allow_download=False, wide_frame=True)
             if pose is not None:
                 body = pose["body"]
                 for w_idx, hand_key in ((4, "rhand"), (7, "lhand")):
                     wx, wy, wc = float(body[w_idx, 0]), float(body[w_idx, 1]), float(body[w_idx, 2])
-                    if wc > 0.38 and 0.08 <= wx <= 0.92 and 0.12 <= wy <= 0.90:
+                    if wc > 0.35 and 0.06 <= wx <= 0.94 and 0.12 <= wy <= 0.96:
                         h_arr = pose[hand_key]
                         f_confs.append(float(np.mean(h_arr[:, 2])))
                         if w_idx in prev_wrists:
@@ -431,7 +431,12 @@ class ClipQualityInspector:
 
         scene_motion = score_scene_motion_energy(clip_mp4_path)
         req_act_motion = 0.10 if len(shot.words) > 0 else 0.18
-        req_voc_motion = 0.03 if (shot.drum_energy < 0.12 or shot.section.lower() == "intro") else 0.08
+        if shot.drum_energy < 0.12 or shot.section.lower() == "intro":
+            req_voc_motion = 0.03
+        elif shot.motion_style == "self_anchored_groove":
+            req_voc_motion = 0.04
+        else:
+            req_voc_motion = 0.08
         if is_artist_action and scene_motion < req_act_motion:
             reasons.append(f"Artist action shot is too static (motion={scene_motion:.2f} < {req_act_motion:.2f})")
         elif shot.kind == ShotKind.VOCAL_PERFORMANCE and scene_motion < req_voc_motion:
