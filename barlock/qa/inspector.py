@@ -56,6 +56,83 @@ def score_scene_motion_energy(clip_mp4_path: str) -> float:
     return round(float(np.clip(p85 / 1.35, 0.0, 1.0)), 4)
 
 
+def score_hand_integrity(clip_mp4_path: str, sample_stride: int = 5) -> float:
+    """Inspect 1:1 full-resolution wrist/hand crops (`DWPose` 21-finger confidence, step velocity, and sharpness stability).
+
+    Returns `[0.0 .. 1.0]`:
+    - `1.0` when hands stay out of frame (e.g. tight chest-up shot) or remain crisp 5-finger anatomical hands throughout.
+    - `< 0.55` when visible hands blur into stumps, lose finger structure on 20%+ of frames, or whip/teleport unnaturally.
+    """
+    try:
+        from barlock.synthesis.motion_library import extract_frame_aapose
+    except Exception:
+        return 1.0
+
+    cap = cv2.VideoCapture(clip_mp4_path)
+    if not cap.isOpened():
+        return 1.0
+
+    f_confs: List[float] = []
+    lap_vars: List[float] = []
+    prev_wrists: Dict[int, Tuple[float, float]] = {}
+    step_jumps: List[float] = []
+    idx = 0
+
+    while True:
+        ok, bgr = cap.read()
+        if not ok:
+            break
+        if idx % sample_stride == 0:
+            h, w = bgr.shape[:2]
+            pose = extract_frame_aapose(bgr, allow_download=False)
+            if pose is not None:
+                body = pose["body"]
+                for w_idx, hand_key in ((4, "rhand"), (7, "lhand")):
+                    wx, wy, wc = float(body[w_idx, 0]), float(body[w_idx, 1]), float(body[w_idx, 2])
+                    if wc > 0.38 and 0.08 <= wx <= 0.92 and 0.12 <= wy <= 0.90:
+                        h_arr = pose[hand_key]
+                        f_confs.append(float(np.mean(h_arr[:, 2])))
+                        if w_idx in prev_wrists:
+                            px, py = prev_wrists[w_idx]
+                            step_jumps.append(float(np.hypot(wx - px, wy - py)))
+                        prev_wrists[w_idx] = (wx, wy)
+
+                        cx, cy = int(wx * w), int(wy * h)
+                        half = max(48, int(min(w, h) * 0.11))
+                        x0, y0 = max(0, cx - half), max(0, cy - half)
+                        x1, y1 = min(w, cx + half), min(h, cy + half)
+                        patch = bgr[y0:y1, x0:x1]
+                        if patch.size >= 1024:
+                            gr = cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY)
+                            h_lap = float(cv2.Laplacian(gr, cv2.CV_64F).var())
+                            # Compare wrist/hand sharpness against upper-torso/neck reference patch on the same frame
+                            tx, ty = int(float(body[1, 0]) * w), int(min(0.85, float(body[1, 1]) + 0.10) * h)
+                            t_patch = bgr[max(0, ty - half) : min(h, ty + half), max(0, tx - half) : min(w, tx + half)]
+                            t_lap = float(cv2.Laplacian(cv2.cvtColor(t_patch, cv2.COLOR_BGR2GRAY), cv2.CV_64F).var()) if t_patch.size >= 1024 else h_lap
+                            lap_vars.append(h_lap / max(35.0, t_lap))
+                    else:
+                        prev_wrists.pop(w_idx, None)
+        idx += 1
+    cap.release()
+
+    if len(f_confs) < 3:
+        return 1.0
+
+    p20_fconf = float(np.percentile(f_confs, 20))
+    med_fconf = float(np.median(f_confs))
+    max_jump = float(np.percentile(step_jumps, 90)) if step_jumps else 0.0
+    sharp_stab = 1.0
+    if len(lap_vars) >= 3:
+        p20_rel_lap = float(np.percentile(lap_vars, 20))
+        # Clean hands preserve >=45% of torso texture sharpness; motion-blurred stumps plunge below 0.20
+        sharp_stab = float(np.clip(p20_rel_lap / 0.45, 0.0, 1.0))
+
+    anat_score = float(np.clip((0.65 * p20_fconf + 0.35 * med_fconf) / 0.58, 0.0, 1.0))
+    jump_pen = float(np.clip((max_jump - 0.08) * 3.2, 0.0, 0.45))
+    score = float(np.clip(0.65 * anat_score + 0.35 * sharp_stab - jump_pen, 0.0, 1.0))
+    return round(score, 4)
+
+
 class ClipQualityInspector:
     def __init__(
         self,
@@ -354,10 +431,17 @@ class ClipQualityInspector:
 
         scene_motion = score_scene_motion_energy(clip_mp4_path)
         req_act_motion = 0.10 if len(shot.words) > 0 else 0.18
+        req_voc_motion = 0.05 if (shot.drum_energy < 0.12 or shot.section.lower() == "intro") else 0.08
         if is_artist_action and scene_motion < req_act_motion:
             reasons.append(f"Artist action shot is too static (motion={scene_motion:.2f} < {req_act_motion:.2f})")
-        elif shot.kind == ShotKind.VOCAL_PERFORMANCE and scene_motion < 0.10:
-            reasons.append(f"Vocal performance body and hands are too static (motion={scene_motion:.2f} < 0.10)")
+        elif shot.kind == ShotKind.VOCAL_PERFORMANCE and scene_motion < req_voc_motion:
+            reasons.append(f"Vocal performance body and head are too static (motion={scene_motion:.2f} < {req_voc_motion:.2f})")
+
+        hand_score = 1.0
+        if shot.kind in (ShotKind.VOCAL_PERFORMANCE, ShotKind.ARTIST_ACTION):
+            hand_score = score_hand_integrity(clip_mp4_path)
+            if hand_score < 0.60:
+                reasons.append(f"Visible hand distortion or motion-blur smearing detected (hand_score={hand_score:.2f} < 0.60)")
 
         dance_sync = 1.0
         if is_dance:
@@ -445,6 +529,7 @@ class ClipQualityInspector:
             bilabial_closure_score=bilabial_score,
             dance_beat_sync_score=dance_sync,
             scene_motion_score=scene_motion,
+            hand_integrity_score=hand_score,
             silent_mouth_stillness=stillness,
             failure_reasons=reasons,
         )

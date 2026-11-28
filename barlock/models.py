@@ -118,6 +118,7 @@ class ShotSpec(BaseModel):
     duration_sec: float
     lyric_text: str = ""
     active_vocal_ratio: float = 0.0
+    drum_energy: float = 0.5
     performer_slot: str = "lead"
     choreography_style: str = ""
     motion_style: str = ""
@@ -142,6 +143,7 @@ class QAResult(BaseModel):
     bilabial_closure_score: float = 1.0
     dance_beat_sync_score: float = 1.0
     scene_motion_score: float = 1.0
+    hand_integrity_score: float = 1.0
     silent_mouth_stillness: float
     failure_reasons: List[str] = Field(default_factory=list)
 

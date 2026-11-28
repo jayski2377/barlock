@@ -615,7 +615,7 @@ class TestBarLockPipeline(unittest.TestCase):
         )
         p_txt = compose_shot_prompt(rapper, rap_shot)
         self.assertNotIn("hands stay below chest level", p_txt.lower())
-        self.assertIn("hand gestures", p_txt.lower())
+        self.assertIn("five-finger hands", p_txt.lower())
 
         with tempfile.TemporaryDirectory() as td:
             td_p = Path(td)
@@ -727,6 +727,39 @@ class TestBarLockPipeline(unittest.TestCase):
         for snippet in orders:
             proc = subprocess.run([sys.executable, "-c", snippet], cwd=repo_root, capture_output=True, text=True)
             self.assertEqual(proc.returncode, 0, f"Circular import failed for {snippet!r}: {proc.stderr}")
+
+    def test_v07_intro_drum_gate_and_hand_integrity_gate(self) -> None:
+        """Verify drumless Intro blocks fast club dancing and 1:1 hand integrity gate catches melted wrist patches."""
+        from barlock.audio.storyboard import build_cast_scene_clause
+
+        calm_intro = build_cast_scene_clause("vip_cast_and_party", "hiphop", "vocal_performance", 1, section="Intro", drum_energy=0.04)
+        self.assertNotIn("dancing", calm_intro.lower())
+        self.assertIn("unhurried", calm_intro.lower())
+
+        hyped_hook = build_cast_scene_clause("vip_cast_and_party", "hiphop", "vocal_performance", 1, section="Hook", drum_energy=0.65)
+        self.assertIn("dancing", hyped_hook.lower())
+
+        rapper = ArtistProfile(artist_id="ant", stage_name="@NT", trigger_token="antperson", genre="Hip-Hop & Rap", vocal_delivery="rap")
+        intro_shot = ShotSpec(
+            position=3,
+            shot_id="cm07_03",
+            kind=ShotKind.VOCAL_PERFORMANCE,
+            backend=SynthBackend.WAN_S2V_14B,
+            framing=FramingStyle.WAIST_UP,
+            section="Intro",
+            drum_energy=0.04,
+            title="Calm Intro",
+            camera_motion="Slow push-in",
+            environment_prompt="garage Hellcat door",
+            start_frame=0,
+            end_frame=75,
+            duration_frames=75,
+            start_sec=0.0,
+            end_sec=3.0,
+            duration_sec=3.0,
+        )
+        intro_prompt = compose_shot_prompt(rapper, intro_shot, film_look="gta6_vice")
+        self.assertIn("calm composed intro vocals", intro_prompt.lower())
 
 
 if __name__ == "__main__":

@@ -320,11 +320,21 @@ def build_cast_scene_clause(
     shot_kind: str,
     idx: int,
     section: str = "Verse",
+    drum_energy: float = 0.5,
 ) -> str:
-    """Return a rich, culture-matched background cast/crowd/co-star description so sets feel alive like a real music video."""
+    """Return a rich, culture-matched background cast/crowd/co-star description respecting section & drum energy."""
     mode = (cast_mode or "auto").strip().lower()
     if mode == "solo_intimate":
         return ""
+
+    # HARD MUSICAL LOGIC LAW: Never put fast club dancing or jumping stage crowds over a quiet pre-drop intro or outro!
+    if section in ("Intro", "Outro") or drum_energy < 0.12:
+        if shot_kind == "cinema_action" and idx == 0:
+            return ""
+        return (
+            "with stylish evening guests standing in calm unhurried anticipation under warm dusk and neon reflections, "
+            "subtle slow breathing and quiet lounge poise"
+        )
 
     if mode == "auto":
         # In `auto`, hooks, artist_action, and every 2nd cutaway get living cast/crowd energy while alternating focused verse bars
@@ -428,9 +438,9 @@ def detect_culture_pack_key(genre: str = "", culture_and_era: str = "", creative
     return "hiphop"
 
 
-def _infer_song_section(idx: int, total_shots: int, vocal_ratio: float) -> str:
+def _infer_song_section(idx: int, total_shots: int, vocal_ratio: float, drum_energy: float = 0.5) -> str:
     frac = idx / float(max(1, total_shots))
-    if frac < 0.08:
+    if frac < 0.08 or (frac < 0.25 and drum_energy < 0.12):
         return "Intro"
     if frac > 0.90:
         return "Outro"
@@ -645,13 +655,14 @@ def generate_lyric_storyboard(
         is_vocal = w_kind == "vocal_performance"
         is_artist_act = w_kind == "artist_action"
         voc_ratio = float(win.get("active_vocal_ratio", 0.5) or 0.0)
-        sec_label = _infer_song_section(idx, total, voc_ratio)
+        drum_e = float(win.get("drum_energy", 0.5) if win.get("drum_energy") is not None else 0.5)
+        sec_label = _infer_song_section(idx, total, voc_ratio, drum_energy=drum_e)
 
         wi, world = _match_offline_world(lyric, idx, used_recent, worlds=active_worlds)
         used_recent.append(wi)
 
         accent = lighting_accents[idx % len(lighting_accents)]
-        cast_clause = build_cast_scene_clause(cast_mode, pack_key, w_kind, idx, section=sec_label)
+        cast_clause = build_cast_scene_clause(cast_mode, pack_key, w_kind, idx, section=sec_label, drum_energy=drum_e)
         cast_suffix = f", {cast_clause}" if cast_clause else ""
 
         if is_artist_act:
@@ -665,6 +676,8 @@ def generate_lyric_storyboard(
             title_lbl = f"{world['title']}"
         else:
             base_env = str(world["action_env"])
+            if sec_label in ("Intro", "Outro") or drum_e < 0.12:
+                base_env = f"unhurried atmospheric slow-motion intro view, {base_env}"
             cam = CAMERA_RIGS_ACTION[idx % len(CAMERA_RIGS_ACTION)]
             title_lbl = f"{world['title']}"
 

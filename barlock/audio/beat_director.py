@@ -193,7 +193,25 @@ def build_beat_locked_timeline(
     wav_16k, _ = librosa.load(dry_vocal_path, sr=16000, mono=True)
     act_50hz = compute_vocal_activity_curve(wav_16k, sr=16000, hz=50)
 
+    # Measure real 50Hz drum-groove RMS energy so quiet atmospheric intros never get fast club dancing before the beat drops!
+    y_drm_e, sr_de = librosa.load(drums_path if drums_path else master_audio_path, sr=16000, mono=True)
+    if not drums_path:
+        sos_d = signal.butter(3, [45.0, 5000.0], btype="bandpass", fs=sr_de, output="sos")
+        y_drm_e = signal.sosfiltfilt(sos_d, y_drm_e)
+    drm_rms_raw = librosa.feature.rms(y=y_drm_e, frame_length=1024, hop_length=320)[0]
+    drm_p95 = float(np.percentile(drm_rms_raw, 95.0)) + 1e-8
+    drum_50hz = np.clip(drm_rms_raw / drm_p95, 0.0, 1.0)
+
     accent_by_frame = {e.frame_idx: e for e in accents}
+    # Detect first sustained beat-drop transition (1.5s sparse intro -> 1.5s sustained groove) and anchor a sharp cut there
+    if len(drum_50hz) >= 200:
+        for di in range(75, len(drum_50hz) - 75, 5):
+            pre_m = float(np.mean(drum_50hz[di - 75 : di]))
+            post_m = float(np.mean(drum_50hz[di : di + 75]))
+            if pre_m < 0.14 and post_m >= 0.30:
+                df_cut = max(1, min(total_frames - 1, int(round((di / 50.0) * fps))))
+                accent_by_frame[df_cut] = BeatEvent(time_sec=round(df_cut / float(fps), 4), frame_idx=df_cut, strength=1.12, kind="beat_drop")
+                break
     prev_end = -1.0
     for w in words:
         if prev_end < 0 or (w.start_sec - prev_end) >= 0.26:
@@ -267,6 +285,11 @@ def build_beat_locked_timeline(
         seg_act = act_50hz[a0:a1]
         voc_ratio = float(np.mean(seg_act >= 0.07)) if len(seg_act) else 0.0
 
+        d0 = max(0, min(len(drum_50hz) - 1, int(round(s0 * 50))))
+        d1 = max(d0 + 1, min(len(drum_50hz), int(round(s1 * 50))))
+        seg_drm = drum_50hz[d0:d1]
+        drum_e = float(np.mean(seg_drm)) if len(seg_drm) else 0.5
+
         shot_words = [w for w in words if w.end_sec > s0 + 0.02 and w.start_sec < s1 - 0.02]
         lyric_line = " ".join(w.word for w in shot_words).strip()
         peak_act = float(np.max(seg_act)) if len(seg_act) else 0.0
@@ -303,6 +326,7 @@ def build_beat_locked_timeline(
                 "end_sec": s1,
                 "dur": dur,
                 "active_vocal_ratio": round(voc_ratio, 3),
+                "drum_energy": round(drum_e, 3),
                 "words": shot_words,
                 "lyric_text": lyric_line,
                 "kind": w_kind,
@@ -381,6 +405,7 @@ def build_beat_locked_timeline(
                     duration_sec=float(win["dur"]),  # type: ignore[arg-type]
                     lyric_text=str(win["lyric_text"]),
                     active_vocal_ratio=float(win["active_vocal_ratio"]),  # type: ignore[arg-type]
+                    drum_energy=float(win.get("drum_energy", 0.5)),  # type: ignore[arg-type]
                     performer_slot="duet",
                     cast_mode=cast_mode,
                     words=list(win["words"]),  # type: ignore[arg-type]
@@ -412,6 +437,7 @@ def build_beat_locked_timeline(
                     duration_sec=float(win["dur"]),  # type: ignore[arg-type]
                     lyric_text=str(win["lyric_text"]),
                     active_vocal_ratio=float(win["active_vocal_ratio"]),  # type: ignore[arg-type]
+                    drum_energy=float(win.get("drum_energy", 0.5)),  # type: ignore[arg-type]
                     performer_slot=perf_slot,
                     choreography_style=eff_choreo,
                     cast_mode=cast_mode,
@@ -446,6 +472,7 @@ def build_beat_locked_timeline(
                     duration_sec=float(win["dur"]),  # type: ignore[arg-type]
                     lyric_text=str(win["lyric_text"]),
                     active_vocal_ratio=float(win["active_vocal_ratio"]),  # type: ignore[arg-type]
+                    drum_energy=float(win.get("drum_energy", 0.5)),  # type: ignore[arg-type]
                     performer_slot=perf_slot,
                     cast_mode=cast_mode,
                     words=list(win["words"]),  # type: ignore[arg-type]
@@ -482,6 +509,7 @@ def build_beat_locked_timeline(
                     duration_sec=float(win["dur"]),  # type: ignore[arg-type]
                     lyric_text=str(win["lyric_text"]),
                     active_vocal_ratio=float(win["active_vocal_ratio"]),  # type: ignore[arg-type]
+                    drum_energy=float(win.get("drum_energy", 0.5)),  # type: ignore[arg-type]
                     performer_slot=perf_slot,
                     motion_style=mot_style,
                     cast_mode=cast_mode,
@@ -495,7 +523,7 @@ def build_beat_locked_timeline(
                     position=pos,
                     shot_id=sid,
                     kind=ShotKind.CINEMA_ACTION,
-                    backend=SynthBackend.WAN_TI2V_5B,
+                    backend=SynthBackend.WAN_I2V_14B,
                     framing=FramingStyle.WIDE_ACTION,
                     section=str(concept.get("section", "Cutaway")),
                     look_id="",
@@ -510,6 +538,7 @@ def build_beat_locked_timeline(
                     duration_sec=float(win["dur"]),  # type: ignore[arg-type]
                     lyric_text=str(win["lyric_text"]),
                     active_vocal_ratio=float(win["active_vocal_ratio"]),  # type: ignore[arg-type]
+                    drum_energy=float(win.get("drum_energy", 0.5)),  # type: ignore[arg-type]
                     cast_mode=cast_mode,
                     words=list(win["words"]),  # type: ignore[arg-type]
                 )

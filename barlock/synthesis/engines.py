@@ -125,11 +125,12 @@ def compose_shot_prompt(
 
     if shot.kind == ShotKind.ARTIST_ACTION:
         beard_txt = f" Keep {active_artist.facial_hair_notes} sharp and unchanged." if active_artist.facial_hair_notes else ""
-        voc_act_txt = (
-            " Delivering spoken ad-libs and lyrics naturally in rhythm while moving with active upper-body and hand energy."
-            if (shot.active_vocal_ratio >= 0.02 or len(shot.words) > 0)
-            else " Fluid natural human walking, shoulder swagger, and expressive hand movement."
-        )
+        if shot.drum_energy < 0.12:
+            voc_act_txt = " Calm composed posture, slow unhurried breathing, subtle head nod, and steady anatomically clean five-finger hands."
+        elif shot.active_vocal_ratio >= 0.02 or len(shot.words) > 0:
+            voc_act_txt = " Delivering lyrics naturally on the beat with confident head nod, shoulder swagger, and steady anatomically clean five-finger hands."
+        else:
+            voc_act_txt = " Smooth natural walking, confident shoulder swagger, and anatomically clean five-finger hands."
         return (
             f"{style_lead} of {active_artist.trigger_token}, no scene cuts. "
             f"{shot.camera_motion}. {active_artist.stage_name} {wardrobe_txt}, {shot.environment_prompt}.{beard_txt}"
@@ -139,33 +140,31 @@ def compose_shot_prompt(
     head_top_rule = "with full headwear crown clearly visible" if active_artist.require_headwear else "with full head and hair clearly framed"
     framing_by_kind = {
         FramingStyle.FULL_BODY: f"Wide 24mm full-body framing {head_top_rule} and head-to-shoe stance",
-        FramingStyle.THREE_QUARTER: f"Dynamic 35mm knees-up three-quarter framing {head_top_rule} and active arms",
-        FramingStyle.WAIST_UP: f"Dynamic 35mm waist-up medium-wide framing {head_top_rule} and active forearms and hands",
-        FramingStyle.CHEST_UP: f"Dynamic 35mm waist-up performance framing {head_top_rule} and active hands",
+        FramingStyle.THREE_QUARTER: f"Dynamic 35mm knees-up three-quarter framing {head_top_rule}",
+        FramingStyle.WAIST_UP: f"Dynamic 35mm waist-up medium framing {head_top_rule}",
+        FramingStyle.CHEST_UP: f"Dynamic 35mm chest-up medium-close concert framing {head_top_rule}",
     }
     framing_txt = framing_by_kind.get(shot.framing, framing_by_kind[FramingStyle.WAIST_UP])
 
-    eff_style = shot.motion_style or select_vocal_motion_style(active_artist.genre, active_artist.vocal_delivery, shot.position, shot.section)
-    gesture_cue = PERFORMANCE_MOTION_STYLES.get(eff_style, PERFORMANCE_MOTION_STYLES["rap_point_handheld"])["prompt_cue"]
-
-    delivery_low = f"{active_artist.vocal_delivery} {active_artist.genre}".lower()
-    if any(k in delivery_low for k in ("rap", "hip-hop", "hip hop", "drill", "trap", "corrido")):
-        perf_txt = f"performing expressive rhythmic vocals while {gesture_cue}"
-    elif any(k in delivery_low for k in ("r&b", "rnb", "soul", "ballad", "country", "folk", "gospel", "acoustic", "indie")):
-        perf_txt = f"singing expressive melodic vocals with natural chest breathing, micro-expressions, and {gesture_cue}"
-    elif any(k in delivery_low for k in ("rock", "metal", "punk", "grunge", "alt")):
-        perf_txt = f"belting passionate live vocals with raw stage intensity and {gesture_cue}"
-    elif any(k in delivery_low for k in ("afrobeat", "amapiano", "latin", "reggaeton", "pop", "dance")):
-        perf_txt = f"singing expressive rhythmic vocals with charismatic groove, shoulder movement, and {gesture_cue}"
-    else:
-        perf_txt = f"performing expressive lead vocals synchronized to the rhythm while {gesture_cue}"
-
     beard_txt = f" Keep {active_artist.facial_hair_notes} sharp and unchanged." if active_artist.facial_hair_notes else ""
+    is_melodic = (active_artist.vocal_delivery or "").lower().strip() == "melodic_singing"
+    voc_verb = "singing expressive melodic vocals" if is_melodic else "performing expressive rhythmic vocals"
+    if shot.drum_energy < 0.12 or shot.section.lower() == "intro":
+        perf_txt = (
+            "delivering calm composed intro vocals with subtle head nod, natural breathing, "
+            "and steady anatomically clean five-finger hands resting naturally in place"
+        )
+    else:
+        perf_txt = (
+            f"{voc_verb} with charismatic head nod on the beat, confident upper-body groove, "
+            "and steady anatomically clean five-finger hands without erratic finger waving"
+        )
+
     return (
         f"{style_lead} of {active_artist.trigger_token}, no scene cuts. "
         f"{framing_txt}. {shot.camera_motion}. {active_artist.stage_name} {wardrobe_txt}, {perf_txt} "
         f"in {shot.environment_prompt}.{beard_txt} Crisp natural teeth, tongue, and lip articulation on every syllable, "
-        f"expressive moving hands and upper body locked to the beat, zero text or logos."
+        f"anatomically solid hands, zero text or logos."
     )
 
 
@@ -529,23 +528,117 @@ class LocalGPUSynthWorker:
             return self._i2v_engine
         self._unload_heavy_dit(keep="i2v")
         self._ensure_wan_sys_path()
+        import torch
         from wan.configs import WAN_CONFIGS
         from wan.image2video import WanI2V
+        from wan.modules.model import WanModel
 
-        ckpt_dir = self.weights_root / "Wan2.2-I2V-A14B"
-        cfg = WAN_CONFIGS["i2v-A14B"]
-        eng = WanI2V(
-            config=cfg,
-            checkpoint_dir=str(ckpt_dir),
-            device_id=0,
-            rank=0,
-            t5_fsdp=False,
-            dit_fsdp=False,
-            use_sp=False,
-            t5_cpu=True,
-            init_on_cpu=True,
-            convert_model_dtype=True,
-        )
+        vram_gb = torch.cuda.get_device_properties(0).total_memory / 1e9 if torch.cuda.is_available() else 0.0
+        self._patch_loaded_wan_modules()
+        _orig_fp = WanModel.from_pretrained
+
+        def _safe_fp(cls_or_path, *args, **kwargs):
+            kwargs.pop("device_map", None)
+            kwargs.setdefault("low_cpu_mem_usage", True)
+            return _orig_fp(cls_or_path, *args, **kwargs)
+
+        WanModel.from_pretrained = _safe_fp
+        try:
+            ckpt_dir = self.weights_root / "Wan2.2-I2V-A14B"
+            cfg = WAN_CONFIGS["i2v-A14B"]
+            eng = WanI2V(
+                config=cfg,
+                checkpoint_dir=str(ckpt_dir),
+                device_id=0,
+                rank=0,
+                t5_fsdp=False,
+                dit_fsdp=False,
+                use_sp=False,
+                t5_cpu=True,
+                init_on_cpu=True,
+                convert_model_dtype=True,
+            )
+        finally:
+            WanModel.from_pretrained = _orig_fp
+
+        self._patch_loaded_wan_modules()
+        # On <75GB GPUs (e.g. 40GB A100), stream the upper DiT blocks of the active 14B expert from CPU
+        # so 1280x720 81-frame 27B MoE generation stays comfortably below 30GB peak VRAM!
+        if vram_gb < 75.0:
+            dev = eng.device
+            keep_i2v = 14 if vram_gb >= 36.0 else 6
+            for m_attr in ("low_noise_model", "high_noise_model"):
+                sub_m = getattr(eng, m_attr, None)
+                if sub_m is None or not hasattr(sub_m, "blocks"):
+                    continue
+                for blk in sub_m.blocks[keep_i2v:]:
+                    cpu_refs = []
+                    for p in blk.parameters():
+                        cpu_t = p.data.detach().to(device="cpu")
+                        p.data = cpu_t
+                        cpu_refs.append((p, cpu_t))
+                    for buf in blk.buffers():
+                        cpu_b = buf.data.detach().to(device="cpu")
+                        buf.data = cpu_b
+                        cpu_refs.append((buf, cpu_b))
+                    blk._cpu_refs = cpu_refs
+
+                    def _i2v_in(m, _inp, _d=dev):
+                        for t_r, c_t in m._cpu_refs:
+                            t_r.data = c_t.to(_d)
+
+                    def _i2v_out(m, _inp, _out):
+                        for t_r, c_t in m._cpu_refs:
+                            t_r.data = c_t
+
+                    blk.register_forward_pre_hook(_i2v_in)
+                    blk.register_forward_hook(_i2v_out)
+
+                def _make_partial_to(_sm, _k=keep_i2v):
+                    def _partial_to(target_dev, *a, **kw):
+                        is_cpu = str(target_dev).startswith("cpu")
+                        for p in _sm.parameters(recurse=False):
+                            p.data = p.data.to(target_dev)
+                        for buf in _sm.buffers(recurse=False):
+                            buf.data = buf.data.to(target_dev)
+                        for nm, ch in _sm.named_children():
+                            if nm != "blocks":
+                                ch.to(target_dev)
+                        for b in _sm.blocks[:_k]:
+                            b.to(target_dev)
+                        if is_cpu:
+                            for b in _sm.blocks[_k:]:
+                                for t_r, c_t in getattr(b, "_cpu_refs", []):
+                                    t_r.data = c_t
+                        return _sm
+
+                    return _partial_to
+
+                sub_m.to = _make_partial_to(sub_m)
+                sub_m.cpu = lambda _sm=sub_m: _sm.to("cpu")
+
+        _orig_te = eng.text_encoder
+        _t5_cache: Dict[str, list] = {}
+
+        def _fast_i2v_t5(texts, _target_dev):
+            key = "||".join(texts)
+            if key in _t5_cache:
+                return [t.clone() for t in _t5_cache[key]]
+            dev = eng.device
+            torch.cuda.empty_cache()
+            try:
+                _orig_te.model.to(dev)
+                with torch.no_grad():
+                    res_gpu = _orig_te(texts, dev)
+                res_cpu = [t.detach().cpu() for t in res_gpu]
+            finally:
+                _orig_te.model.cpu()
+                torch.cuda.empty_cache()
+            if len(_t5_cache) < 64:
+                _t5_cache[key] = res_cpu
+            return [t.clone() for t in res_cpu]
+
+        eng.text_encoder = _fast_i2v_t5
         self._i2v_engine = eng
         return self._i2v_engine
 
@@ -631,12 +724,16 @@ class LocalGPUSynthWorker:
         aligned_pose_mp4: Optional[str] = None
         active_artist_for_pose = co_artist if (shot.performer_slot == "feature" and co_artist is not None) else artist
         src_drv = driver_video_mp4 or shot.driver_clip_path
-        if shot.kind in (ShotKind.VOCAL_PERFORMANCE, ShotKind.ARTIST_ACTION, ShotKind.MOTION_TRANSFER, ShotKind.DANCE_CHOREOGRAPHY):
+        # NEVER inject synthetic cross-person 2D stick-figure skeletons onto normal vocal/action shots (causes finger/wrist mangling!);
+        # use `pose_video` ONLY for explicit user-uploaded motion transfer or full-body dance choreography!
+        use_explicit_pose = (
+            shot.kind in (ShotKind.MOTION_TRANSFER, ShotKind.DANCE_CHOREOGRAPHY)
+            or bool(src_drv and os.path.exists(src_drv))
+        )
+        if use_explicit_pose:
             is_fb = shot.kind == ShotKind.DANCE_CHOREOGRAPHY
             if is_fb:
                 style_key = shot.choreography_style or "hiphop_bounce"
-            elif shot.kind == ShotKind.ARTIST_ACTION:
-                style_key = shot.motion_style or ("rap_arms_wide" if shot.position % 2 == 0 else "rap_chain_bounce")
             else:
                 style_key = shot.motion_style or select_vocal_motion_style(
                     active_artist_for_pose.genre,
@@ -665,25 +762,34 @@ class LocalGPUSynthWorker:
 
         try:
             if shot.kind == ShotKind.CINEMA_ACTION:
+                rendered_action = False
                 if (self.weights_root / "Wan2.2-I2V-A14B").exists():
-                    i2v = self._get_i2v_engine()
-                    from PIL import Image
+                    try:
+                        i2v = self._get_i2v_engine()
+                        from PIL import Image
+                        from wan.configs import MAX_AREA_CONFIGS
 
-                    img = Image.open(keyframe_jpg).convert("RGB")
-                    vid = i2v.generate(
-                        prompt,
-                        img,
-                        max_area=MAX_AREA_CONFIGS["1280*720"],
-                        frame_num=_valid_wan_i2v_frames(shot.duration_frames + 4),
-                        shift=3.0,
-                        sample_solver="unipc",
-                        sampling_steps=14,
-                        guide_scale=3.5,
-                        seed=seed,
-                        offload_model=offload_flag,
-                    )
-                    self._save_wan_video_tensor(vid, tmp_raw, fps=16)
-                elif (self.weights_root / "Wan2.2-TI2V-5B").exists():
+                        img = Image.open(keyframe_jpg).convert("RGB")
+                        i2v_frames = min(81, max(49, _valid_wan_i2v_frames(int(math.ceil((shot.duration_sec + 0.08) * 16)))))
+                        with torch.no_grad():
+                            vid = i2v.generate(
+                                prompt,
+                                img,
+                                max_area=MAX_AREA_CONFIGS["1280*720"],
+                                frame_num=i2v_frames,
+                                shift=5.0,
+                                sample_solver="unipc",
+                                sampling_steps=16,
+                                guide_scale=4.5,
+                                seed=seed,
+                                offload_model=offload_flag,
+                            )
+                        self._save_wan_video_tensor(vid, tmp_raw, fps=16)
+                        rendered_action = True
+                    except Exception as i2v_exc:
+                        print(f"[WanI2V] 27B MoE fallback triggered on {shot.shot_id}: {i2v_exc}", flush=True)
+                        self._unload_heavy_dit(keep="none")
+                if not rendered_action and (self.weights_root / "Wan2.2-TI2V-5B").exists():
                     ti2v = self._get_ti2v_engine()
                     from PIL import Image
 
@@ -704,7 +810,8 @@ class LocalGPUSynthWorker:
                             offload_model=offload_flag,
                         )
                     self._save_wan_video_tensor(vid, tmp_raw, fps=ti2v_fps)
-                elif (self.weights_root / "Wan2.2-S2V-14B").exists():
+                    rendered_action = True
+                if not rendered_action and (self.weights_root / "Wan2.2-S2V-14B").exists():
                     s2v = self._get_s2v_engine()
                     sample_fps = int(getattr(getattr(s2v, "config", None), "sample_fps", 16))
                     s2v_frames = _valid_wan_s2v_frames(shot.duration_sec, sample_fps=sample_fps)

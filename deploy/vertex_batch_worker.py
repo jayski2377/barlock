@@ -132,6 +132,26 @@ def _link_shared_t5(src_dir: Path, dst_dir: Path) -> None:
                 pass
 
 
+def ensure_wan_i2v_weights(weights_root: Path) -> Path:
+    ckpt_dir = weights_root / "Wan2.2-I2V-A14B"
+    marker = ckpt_dir / "Wan2.1_VAE.pth"
+    if marker.exists():
+        return ckpt_dir
+    s2v_dir = weights_root / "Wan2.2-S2V-14B"
+    ti2v_dir = weights_root / "Wan2.2-TI2V-5B"
+    donor = s2v_dir if (s2v_dir / "models_t5_umt5-xxl-enc-bf16.pth").exists() else (ti2v_dir if (ti2v_dir / "models_t5_umt5-xxl-enc-bf16.pth").exists() else None)
+    ignore = ["assets/*", "examples/*"]
+    if donor is not None:
+        ignore.extend(["models_t5_umt5-xxl-enc-bf16.pth", "google/*"])
+    print(f"[Weights] Downloading Wan-AI/Wan2.2-I2V-A14B (27B MoE, shared_t5={donor is not None})...", flush=True)
+    t0 = time.time()
+    snapshot_download(repo_id="Wan-AI/Wan2.2-I2V-A14B", local_dir=str(ckpt_dir), ignore_patterns=ignore)
+    if donor is not None:
+        _link_shared_t5(donor, ckpt_dir)
+    print(f"[Weights] Wan2.2-I2V-A14B ready in {time.time() - t0:.1f}s", flush=True)
+    return ckpt_dir
+
+
 def ensure_wan_ti2v_weights(weights_root: Path) -> Path:
     ckpt_dir = weights_root / "Wan2.2-TI2V-5B"
     marker = ckpt_dir / "Wan2.2_VAE.pth"
@@ -348,11 +368,16 @@ def main() -> None:
 
     # Phase 2: Download required Wan2.2 engines (deduplicating 11.4GB T5-XXL via symlinks) & render in engine-grouped waves!
     action_kinds = {ShotKind.CINEMA_ACTION}
-    need_ti2v = any(s.kind in action_kinds for s in ordered_shots)
+    need_action = any(s.kind in action_kinds for s in ordered_shots)
     need_s2v = any(s.kind not in action_kinds for s in ordered_shots)
+    vram_gb = torch.cuda.get_device_properties(0).total_memory / 1e9 if torch.cuda.is_available() else 24.0
+    want_i2v_moe = need_action and vram_gb >= 36.0 and any(s.backend.value == "wan2.2-i2v-a14b" for s in ordered_shots if s.kind in action_kinds)
     if need_s2v:
         ensure_wan_s2v_weights(weights_root)
-    if need_ti2v:
+    if want_i2v_moe:
+        ensure_wan_i2v_weights(weights_root)
+        ensure_wan_ti2v_weights(weights_root)
+    elif need_action:
         ensure_wan_ti2v_weights(weights_root)
 
     # Group Wave A (TI2V Action & Artist Lifestyle) -> Wave B (S2V Vocal, Vibe, Dance & Duet) so each DiT loads once!
