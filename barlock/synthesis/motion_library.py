@@ -110,6 +110,10 @@ PERFORMANCE_MOTION_STYLES: Dict[str, Dict[str, str]] = {
         "file": "vocal_expressive_sway.json",
         "prompt_cue": "singing with natural full-torso breathing, fluid shoulder sway, and expressive musical hand movement",
     },
+    "self_anchored_groove": {
+        "file": "rap_mic_crowd.json",
+        "prompt_cue": "grooving smoothly on the beat with charismatic head nod and shoulder swagger while hands stay steadily anchored in their exact starting pose",
+    },
 }
 
 CHOREO_TO_MOTION_FILE: Dict[str, str] = {
@@ -176,6 +180,7 @@ def extract_frame_aapose(
     subject_center_x: float = 0.5,
     full_body_crop: bool = False,
     allow_download: bool = True,
+    wide_frame: bool = False,
 ) -> Optional[Dict[str, np.ndarray]]:
     """Extract normalized `[0..1]` image-space `(body_20x3, lhand_21x3, rhand_21x3)` from a BGR frame."""
     sess = _get_pose_sess(allow_download=allow_download)
@@ -186,7 +191,10 @@ def extract_frame_aapose(
     # Build an aspect-locked `3:4` (`288:384`) padded window centered on the subject so arms/hands are never clipped
     win_h = int(round(h * (1.06 if full_body_crop else 1.14)))
     win_w = int(round(win_h * 0.75))
-    if full_body_crop and win_w < int(w * 0.65):
+    if wide_frame and win_w < int(w * 0.88):
+        win_w = int(round(w * 0.88))
+        win_h = int(round(win_w / 0.75))
+    elif full_body_crop and win_w < int(w * 0.65):
         win_w = int(round(w * 0.72))
         win_h = int(round(win_w / 0.75))
 
@@ -487,6 +495,15 @@ def render_retargeted_wan_pose_mp4(
     if kf_bgr is None:
         return None
     kf_pose, tgt_nx, tgt_ny, tgt_span = _infer_keyframe_anchor(kf_bgr, full_body=full_body)
+    if motion_style == "self_anchored_groove":
+        wide_pose = extract_frame_aapose(kf_bgr, subject_center_x=0.50, full_body_crop=full_body, allow_download=True, wide_frame=True)
+        if wide_pose is not None and float(wide_pose["body"][1, 2]) > 0.22:
+            kf_pose = wide_pose
+            wb = wide_pose["body"]
+            tgt_nx, tgt_ny = float(wb[1, 0]), float(wb[1, 1])
+            w_span = float(np.hypot(wb[5, 0] - wb[2, 0], wb[5, 1] - wb[2, 1]))
+            if 0.05 <= w_span <= 0.65:
+                tgt_span = w_span
 
     b_src = np.asarray(seq["body"], dtype=np.float32)
     lh_src = np.asarray(seq["lhand"], dtype=np.float32)
@@ -619,14 +636,16 @@ def render_retargeted_wan_pose_mp4(
     x_min_px, x_max_px = 0.12 * ar, 0.88 * ar
     y_min_px, y_max_px = 0.24, 0.88
 
+    is_self_anchored = motion_style == "self_anchored_groove"
     for f_i in range(total_out_frames):
         si = _sample_idx(f_i)
         ramp = min(1.0, f_i / 8.0)
+        g_scale_f = 0.58 if is_self_anchored else 1.0
 
         b_cur = np.zeros((20, 3), dtype=np.float32)
-        nx_px = float(np.clip(base_nx_px + ramp * (float(groove_dx[si]) - g_dx0), 0.22 * ar, 0.78 * ar))
-        ny_px = float(np.clip(base_ny_px + ramp * (float(groove_dy[si]) - g_dy0), 0.16, 0.62))
-        d_tilt = ramp * (float(tilt_delta[si]) - tilt0)
+        nx_px = float(np.clip(base_nx_px + ramp * g_scale_f * (float(groove_dx[si]) - g_dx0), 0.22 * ar, 0.78 * ar))
+        ny_px = float(np.clip(base_ny_px + ramp * g_scale_f * (float(groove_dy[si]) - g_dy0), 0.16, 0.62))
+        d_tilt = ramp * g_scale_f * (float(tilt_delta[si]) - tilt0)
 
         b_cur[1] = [nx_px / ar, ny_px, 0.95]
 
@@ -637,6 +656,59 @@ def render_retargeted_wan_pose_mp4(
         lsh_y = ny_px + len_lsh * math.sin(ang_lsh0 + d_tilt)
         b_cur[2] = [rsh_x / ar, rsh_y, 0.95]
         b_cur[5] = [lsh_x / ar, lsh_y, 0.95]
+
+        if is_self_anchored:
+            # Prop-locked / chest-up self-anchored pose: zero cross-person arm warp and zero mid-air finger blur!
+            rh_cur = np.zeros((21, 3), dtype=np.float32)
+            lh_cur = np.zeros((21, 3), dtype=np.float32)
+            for j_sh, j_el, j_wr, sh_x_cur, sh_y_cur, def_ang_u, k_h0, h_dst in (
+                (2, 3, 4, rsh_x, rsh_y, math.radians(98.0), k_rh, rh_cur),
+                (5, 6, 7, lsh_x, lsh_y, math.radians(82.0), k_lh, lh_cur),
+            ):
+                has_inframe_wrist = (
+                    k_b is not None
+                    and float(k_b[j_wr, 2]) >= 0.22
+                    and 0.04 <= float(k_b[j_wr, 0]) <= 0.96
+                    and 0.08 <= float(k_b[j_wr, 1]) <= 0.96
+                )
+                if has_inframe_wrist and k_b is not None:
+                    # Keep wrist & all 21 fingers planted on their exact Frame-0 prop coordinates; flex elbow smoothly!
+                    wx0, wy0 = float(k_b[j_wr, 0]), float(k_b[j_wr, 1])
+                    b_cur[j_wr] = [wx0, wy0, 0.95]
+                    d_sh_x = (sh_x_cur / ar) - float(k_b[j_sh, 0])
+                    d_sh_y = sh_y_cur - float(k_b[j_sh, 1])
+                    if float(k_b[j_el, 2]) >= 0.20:
+                        ex = float(np.clip(float(k_b[j_el, 0]) + 0.5 * d_sh_x, 0.04, 0.96))
+                        ey = float(np.clip(float(k_b[j_el, 1]) + 0.5 * d_sh_y, 0.08, 0.96))
+                    else:
+                        ex = 0.5 * ((sh_x_cur / ar) + wx0)
+                        ey = 0.5 * (sh_y_cur + wy0)
+                    b_cur[j_el] = [ex, ey, 0.92]
+                    if k_h0 is not None and float(k_h0[0, 2]) >= 0.20:
+                        dist_root = float(np.hypot((float(k_h0[0, 0]) - wx0) * ar, float(k_h0[0, 1]) - wy0))
+                        rad_each = np.hypot((k_h0[:, 0] - wx0) * ar, k_h0[:, 1] - wy0)
+                        vis_m = (k_h0[:, 2] >= 0.22) & (rad_each <= 0.14 * ar)
+                        if dist_root <= 0.08 * ar and int(np.sum(vis_m)) >= 12:
+                            h_dst[:, 0] = np.clip(k_h0[:, 0], 0.02, 0.98)
+                            h_dst[:, 1] = np.clip(k_h0[:, 1], 0.05, 0.99)
+                            h_dst[:, 2] = np.where(vis_m, 0.88, 0.0)
+                else:
+                    # Chest-up framing with arms relaxed at sides: point upper arms downward past bottom edge and suppress wrists!
+                    el_x = (sh_x_cur + 1.22 * sh_half * math.cos(def_ang_u)) / ar
+                    el_y = min(0.99, sh_y_cur + 1.22 * sh_half * math.sin(def_ang_u))
+                    b_cur[j_el] = [float(np.clip(el_x, 0.05, 0.95)), float(el_y), 0.90]
+
+            frame_bgr = draw_wan_aapose_frame(
+                height=height,
+                width=width,
+                body_20x3=b_cur,
+                lhand_21x3=lh_cur,
+                rhand_21x3=rh_cur,
+                threshold=0.22,
+                draw_head=False,
+            )
+            proc.stdin.write(frame_bgr.tobytes())
+            continue
 
         # Forward-kinematic upper arms & forearms blended smoothly from Frame-0 into real performance gesture angles
         ru_ang = _blend_angle(ang_ru0, float(ang_ru_s[si]), ramp * 0.85)

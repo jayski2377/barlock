@@ -728,6 +728,7 @@ class LocalGPUSynthWorker:
         # use `pose_video` ONLY for explicit user-uploaded motion transfer or full-body dance choreography!
         use_explicit_pose = (
             shot.kind in (ShotKind.MOTION_TRANSFER, ShotKind.DANCE_CHOREOGRAPHY)
+            or shot.motion_style == "self_anchored_groove"
             or bool(src_drv and os.path.exists(src_drv))
         )
         if use_explicit_pose:

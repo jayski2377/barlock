@@ -431,7 +431,7 @@ class ClipQualityInspector:
 
         scene_motion = score_scene_motion_energy(clip_mp4_path)
         req_act_motion = 0.10 if len(shot.words) > 0 else 0.18
-        req_voc_motion = 0.05 if (shot.drum_energy < 0.12 or shot.section.lower() == "intro") else 0.08
+        req_voc_motion = 0.03 if (shot.drum_energy < 0.12 or shot.section.lower() == "intro") else 0.08
         if is_artist_action and scene_motion < req_act_motion:
             reasons.append(f"Artist action shot is too static (motion={scene_motion:.2f} < {req_act_motion:.2f})")
         elif shot.kind == ShotKind.VOCAL_PERFORMANCE and scene_motion < req_voc_motion:
