@@ -300,22 +300,70 @@ class LocalGPUSynthWorker:
     def _patch_loaded_wan_modules(self) -> None:
         _install_wan_sdpa_fallback(self.wan_repo)
 
+    @staticmethod
+    def _teardown_dit_refs(eng) -> None:
+        if eng is None:
+            return
+        for m_attr in ("low_noise_model", "high_noise_model", "noise_model", "model"):
+            sm = getattr(eng, m_attr, None)
+            if sm is not None:
+                if hasattr(sm, "blocks"):
+                    for blk in sm.blocks:
+                        if hasattr(blk, "_cpu_refs"):
+                            blk._cpu_refs.clear()
+                        if hasattr(blk, "_pinned_tensors"):
+                            blk._pinned_tensors.clear()
+                        if hasattr(blk, "_forward_pre_hooks"):
+                            blk._forward_pre_hooks.clear()
+                        if hasattr(blk, "_forward_hooks"):
+                            blk._forward_hooks.clear()
+                for fn_attr in ("to", "cpu"):
+                    try:
+                        delattr(sm, fn_attr)
+                    except Exception:
+                        pass
+                try:
+                    setattr(eng, m_attr, None)
+                except Exception:
+                    pass
+        if hasattr(eng, "vae") and eng.vae is not None:
+            try:
+                delattr(eng.vae, "decode")
+            except Exception:
+                pass
+            eng.vae = None
+        if hasattr(eng, "text_encoder"):
+            eng.text_encoder = None
+
+    @staticmethod
+    def _trim_host_ram() -> None:
+        gc.collect()
+        gc.collect()
+        try:
+            import ctypes
+
+            ctypes.CDLL("libc.so.6").malloc_trim(0)
+        except Exception:
+            pass
+
     def _unload_heavy_dit(self, keep: str) -> None:
         import torch
 
+        freed = False
         if keep != "s2v" and self._s2v_engine is not None:
+            self._teardown_dit_refs(self._s2v_engine)
             self._s2v_engine = None
-            gc.collect()
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
+            freed = True
         if keep != "i2v" and self._i2v_engine is not None:
+            self._teardown_dit_refs(self._i2v_engine)
             self._i2v_engine = None
-            gc.collect()
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
+            freed = True
         if keep != "ti2v" and self._ti2v_engine is not None:
+            self._teardown_dit_refs(self._ti2v_engine)
             self._ti2v_engine = None
-            gc.collect()
+            freed = True
+        if freed:
+            self._trim_host_ram()
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
 
@@ -577,7 +625,7 @@ class LocalGPUSynthWorker:
         # so 1280x720 81-frame 27B MoE generation stays comfortably below 30GB peak VRAM!
         if vram_gb < 75.0:
             dev = eng.device
-            keep_i2v = 14 if vram_gb >= 36.0 else 6
+            keep_i2v = 11 if vram_gb >= 36.0 else 6
             for m_attr in ("low_noise_model", "high_noise_model"):
                 sub_m = getattr(eng, m_attr, None)
                 if sub_m is None or not hasattr(sub_m, "blocks"):
@@ -1006,6 +1054,7 @@ class LocalGPUSynthWorker:
                                 offload_model=offload_flag,
                             )
                         self._save_wan_video_tensor(vid, stage1_raw, fps=16)
+                        del vid, i2v, img
                     else:
                         ti2v = self._get_ti2v_engine()
                         img = Image.open(keyframe_jpg).convert("RGB")
@@ -1025,9 +1074,17 @@ class LocalGPUSynthWorker:
                                 offload_model=offload_flag,
                             )
                         self._save_wan_video_tensor(vid, stage1_raw, fps=ti2v_fps)
+                        del vid, ti2v, img
 
-                    # Free 27B MoE DiT from VRAM so LatentSync-1.6 (512x512) has full GPU headroom
+                    # Free 67GB 27B MoE DiT from BOTH host CPU RAM and GPU VRAM before LatentSync-1.6 (512x512) starts
                     self._unload_heavy_dit(keep="none")
+                    self._trim_host_ram()
+                    try:
+                        for _ln in Path("/proc/self/status").read_text().splitlines():
+                            if _ln.startswith("VmRSS:"):
+                                print(f"[MemCheck] Host RAM after Stage-1 unload: {_ln.strip()}", flush=True)
+                    except Exception:
+                        pass
 
                     # Convert Stage-1 cinema clip to 1920x1080 @ 25fps with +0.20s clone pad so video_frames >= whisper_chunks (never ping-pongs!)
                     vf_s1 = "scale=1920:1080:flags=lanczos,fps=25,tpad=stop_mode=clone:stop_duration=0.20,format=yuv420p"

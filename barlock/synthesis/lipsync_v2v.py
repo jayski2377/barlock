@@ -299,11 +299,16 @@ def run_latentsync_512_v2v(
     vae.config.scaling_factor = 0.18215
     vae.config.shift_factor = 0
 
-    unet, _ = UNet3DConditionModel.from_pretrained(
-        OmegaConf.to_container(cfg.model),
-        str(ckpt_dir / "latentsync_unet.pt"),
-        device="cpu",
-    )
+    prev_dt = torch.get_default_dtype()
+    try:
+        torch.set_default_dtype(dtype)
+        unet, _ = UNet3DConditionModel.from_pretrained(
+            OmegaConf.to_container(cfg.model),
+            str(ckpt_dir / "latentsync_unet.pt"),
+            device="cpu",
+        )
+    finally:
+        torch.set_default_dtype(prev_dt)
     unet = unet.to(dtype=dtype)
 
     pipe = LipsyncPipeline(
