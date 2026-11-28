@@ -462,9 +462,9 @@ def run_latentsync_512_v2v(
         video_frames = video_frames[: len(faces)]
         out_frames = []
         for index, face in enumerate(faces):
-            g_w = (float(vocal_gate[index]) if index < len(vocal_gate) else 0.0) * (
-                float(occl_keep[index]) if index < len(occl_keep) else 1.0
-            )
+            # Keep LatentSync active on silent pauses so zero-audio frames actively hold a closed still mouth over Stage-1 motion;
+            # only bypass paste-back (`g_w == 0`) when a hand/knuckle crosses directly in front of the mouth (`occl_keep == 0`).
+            g_w = float(occl_keep[index]) if index < len(occl_keep) else 1.0
             if g_w <= 0.01:
                 out_frames.append(video_frames[index].copy())
                 continue

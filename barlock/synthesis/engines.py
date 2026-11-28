@@ -172,11 +172,15 @@ def compose_shot_prompt(
             "and steady anatomically clean five-finger hands without erratic finger waving"
         )
 
+    mouth_tail = (
+        "Calm natural expression, anatomically solid five-finger hands, zero text or logos."
+        if shot.backend == SynthBackend.WAN_I2V_LATENTSYNC
+        else "Crisp natural teeth, tongue, and lip articulation on every syllable, anatomically solid hands, zero text or logos."
+    )
     return (
         f"{style_lead} of {active_artist.trigger_token}, no scene cuts. "
         f"{framing_txt}. {shot.camera_motion}. {active_artist.stage_name} {wardrobe_txt}, {perf_txt} "
-        f"in {shot.environment_prompt}.{beard_txt} Crisp natural teeth, tongue, and lip articulation on every syllable, "
-        f"anatomically solid hands, zero text or logos."
+        f"in {shot.environment_prompt}.{beard_txt} {mouth_tail}"
     )
 
 
