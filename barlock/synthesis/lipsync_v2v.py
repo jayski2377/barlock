@@ -84,57 +84,30 @@ def ensure_latentsync_ready(weights_root: Path, latentsync_repo: Path = Path("/o
 
 
 class PermissiveDWPoseFaceDetector:
-    """Apache-2.0 / MIT replacement for LatentSync's `FaceDetector` (zero `InsightFace`).
+    """Apache-2.0 body-anchored two-pass face landmark tracker (`dw-ll_ucoco_384.onnx`, zero `InsightFace`).
 
-    Extracts `[left_eyebrow_center, right_eyebrow_center, nose_center]` from RGB frames via
-    `COCO-WholeBody 133` (`dw-ll_ucoco_384.onnx`) 68-point facial landmarks (`kps[23:91]`),
-    guided by MIT `YuNet` face box when available, with temporal fallback so dark sunglasses
-    and energetic rap head nods never fail.
+    Pass 1 locates the primary foreground performer's torso, shoulders, eyes, and nose on the full `16:9` frame
+    (never fooled by sunglasses, background smoke, garage walls, collarbones, or background club dancers).
+    Pass 2 crops strictly around that verified human head to extract sub-pixel `[left_brow, right_brow, nose]`.
     """
 
     def __init__(self, device: str = "cuda") -> None:
         import onnxruntime as ort
-        from barlock.identity.vault import ensure_yunet_onnx
         from barlock.synthesis.motion_library import ensure_dwpose_onnx
 
         providers = ["CUDAExecutionProvider", "CPUExecutionProvider"] if "cuda" in str(device) else ["CPUExecutionProvider"]
         avail = ort.get_available_providers()
         active_p = [p for p in providers if p in avail] or ["CPUExecutionProvider"]
-        self._sess = ort.InferenceSession(ensure_dwpose_onnx(allow_download=True), providers=active_p)
-        self._yunet_path = ensure_yunet_onnx()
+        opts = ort.SessionOptions()
+        opts.intra_op_num_threads = 2
+        self._sess = ort.InferenceSession(ensure_dwpose_onnx(allow_download=True), sess_options=opts, providers=active_p)
         self._last_lm3: Optional[np.ndarray] = None
+        self._init_span: Optional[float] = None
+        self._subj_cx_norm: float = 0.50
+        self.last_mouth_occluded: bool = False
 
-    def detect_landmarks3_rgb(self, image_rgb: np.ndarray) -> np.ndarray:
+    def _run_dwpose_window(self, image_rgb: np.ndarray, x0: int, y0: int, win_w: int, win_h: int) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
         h, w = image_rgb.shape[:2]
-        bgr = cv2.cvtColor(image_rgb, cv2.COLOR_RGB2BGR)
-
-        # Locate primary artist face center via MIT YuNet so crop tracks walking/leaning across the frame
-        cx, cy = w * 0.50, h * 0.36
-        yunet_lm3: Optional[np.ndarray] = None
-        try:
-            det = cv2.FaceDetectorYN.create(self._yunet_path, "", (w, h), 0.32, 0.3, 5000)
-            _, faces = det.detect(bgr)
-            if faces is not None and len(faces) > 0:
-                best = max(faces, key=lambda f: f[2] * f[3])
-                fx, fy, fw, fh = [float(v) for v in best[:4]]
-                cx = fx + 0.5 * fw
-                cy = fy + 0.55 * fh
-                # YuNet 5-point fallback: right_eye(viewer left)=[4,5], left_eye(viewer right)=[6,7], nose=[8,9]
-                re_x, re_y = float(best[4]), float(best[5])
-                le_x, le_y = float(best[6]), float(best[7])
-                no_x, no_y = float(best[8]), float(best[9])
-                yunet_lm3 = np.array(
-                    [[re_x, re_y - 0.14 * fh], [le_x, le_y - 0.14 * fh], [no_x, no_y - 0.04 * fh]],
-                    dtype=np.float32,
-                )
-        except Exception:
-            pass
-
-        win_h = int(round(h * 0.95))
-        win_w = int(round(win_h * 0.75))
-        x0 = int(round(cx)) - win_w // 2
-        y0 = int(round(cy)) - int(round(win_h * 0.38))
-
         canvas = np.zeros((win_h, win_w, 3), dtype=np.uint8)
         sx0, sy0 = max(0, x0), max(0, y0)
         sx1, sy1 = min(w, x0 + win_w), min(h, y0 + win_h)
@@ -146,31 +119,114 @@ class PermissiveDWPoseFaceDetector:
         mean = np.array([123.675, 116.28, 103.53], dtype=np.float32)
         std = np.array([58.395, 57.12, 57.375], dtype=np.float32)
         inp = ((rs - mean) / std).transpose(2, 0, 1)[None, ...].astype(np.float32)
-
         simcc_x, simcc_y = self._sess.run(None, {"input": inp})
         px = x0 + (np.argmax(simcc_x[0], axis=-1).astype(np.float32) / 2.0 / 288.0) * win_w
         py = y0 + (np.argmax(simcc_y[0], axis=-1).astype(np.float32) / 2.0 / 384.0) * win_h
         conf = np.minimum(np.max(simcc_x[0], axis=-1), np.max(simcc_y[0], axis=-1)).astype(np.float32)
+        return px, py, conf
 
-        face68_xy = np.stack([px[23:91], py[23:91]], axis=-1)
-        face68_c = conf[23:91]
-        eye_span = float(np.hypot(*(np.mean(face68_xy[22:27], axis=0) - np.mean(face68_xy[17:22], axis=0))))
+    def detect_landmarks3_rgb(self, image_rgb: np.ndarray) -> np.ndarray:
+        h, w = image_rgb.shape[:2]
 
-        if float(np.mean(face68_c[17:36])) >= 0.18 and 18.0 <= eye_span <= w * 0.45:
-            pt_l = np.mean(face68_xy[17:22], axis=0)
-            pt_r = np.mean(face68_xy[22:27], axis=0)
-            pt_n = np.mean(face68_xy[[29, 30, 31, 35]], axis=0)
-            lm3 = np.stack([pt_l, pt_r, pt_n], axis=0).astype(np.float32)
-        elif yunet_lm3 is not None:
-            lm3 = yunet_lm3
+        # Pass 1: Wide 3:4 body+head pass anchored on foreground performer's torso so smoke/walls/dancers are impossible
+        w1 = max(int(round(h * 1.14 * 0.75)), int(round(w * 0.88)))
+        h1 = int(round(w1 / 0.75))
+        cx1 = int(round(w * float(np.clip(self._subj_cx_norm, 0.25, 0.75))))
+        cy1 = h // 2
+        px1, py1, c1 = self._run_dwpose_window(image_rgb, cx1 - w1 // 2, cy1 - h1 // 2, w1, h1)
+
+        # COCO-WholeBody 133: 0=nose, 1=left_eye(viewer right), 2=right_eye(viewer left), 5=l_sh, 6=r_sh
+        nose_b = np.array([px1[0], py1[0]], dtype=np.float32)
+        eye_vl = np.array([px1[2], py1[2]], dtype=np.float32)
+        eye_vr = np.array([px1[1], py1[1]], dtype=np.float32)
+        neck_y = 0.5 * (py1[5] + py1[6])
+        body_head_ok = (
+            float(c1[0]) >= 0.22
+            and float(min(c1[1], c1[2])) >= 0.18
+            and (eye_vr[0] - eye_vl[0]) >= 14.0
+            and nose_b[1] < (neck_y if float(min(c1[5], c1[6])) >= 0.20 else h * 0.82)
+        )
+
+        if body_head_ok:
+            b_span = float(np.clip(np.hypot(*(eye_vr - eye_vl)), 24.0, w * 0.22))
+            self._subj_cx_norm = 0.85 * self._subj_cx_norm + 0.15 * float(np.clip(nose_b[0] / float(w), 0.22, 0.78))
+            body_lm3 = np.array(
+                [
+                    [eye_vl[0], eye_vl[1] - 0.26 * b_span],
+                    [eye_vr[0], eye_vr[1] - 0.26 * b_span],
+                    [nose_b[0], nose_b[1] - 0.03 * b_span],
+                ],
+                dtype=np.float32,
+            )
         elif self._last_lm3 is not None:
-            lm3 = self._last_lm3.copy()
+            b_span = float(np.clip(np.hypot(*(self._last_lm3[1] - self._last_lm3[0])), 28.0, w * 0.22))
+            nose_b = self._last_lm3[2].copy()
+            body_lm3 = self._last_lm3.copy()
         else:
-            lm3 = np.array([[w * 0.45, h * 0.24], [w * 0.55, h * 0.24], [w * 0.50, h * 0.30]], dtype=np.float32)
+            b_span = w * 0.065
+            nose_b = np.array([w * 0.50, h * 0.28], dtype=np.float32)
+            body_lm3 = np.array(
+                [[w * 0.468, h * 0.235], [w * 0.532, h * 0.235], [w * 0.500, h * 0.280]], dtype=np.float32
+            )
+
+        # Pass 2: Tight portrait crop strictly around verified body head `(nose_b, b_span)` for sub-pixel brow/nose precision
+        h2 = int(round(np.clip(b_span * 5.2, 220.0, h * 0.85)))
+        w2 = int(round(h2 * 0.75))
+        x2 = int(round(nose_b[0])) - w2 // 2
+        y2 = int(round(nose_b[1])) - int(round(h2 * 0.46))
+        px2, py2, c2 = self._run_dwpose_window(image_rgb, x2, y2, w2, h2)
+
+        f68_xy = np.stack([px2[23:91], py2[23:91]], axis=-1)
+        f68_c = c2[23:91]
+        pt_l = np.mean(f68_xy[17:22], axis=0)
+        pt_r = np.mean(f68_xy[22:27], axis=0)
+        pt_n = np.mean(f68_xy[[29, 30, 31, 35]], axis=0)
+        f_span = float(np.hypot(*(pt_r - pt_l)))
+        brow_mid_y = 0.5 * (pt_l[1] + pt_r[1])
+
+        fine_ok = (
+            float(np.mean(f68_c[17:36])) >= 0.24
+            and (pt_r[0] - pt_l[0]) >= max(16.0, 0.62 * b_span)
+            and 0.65 * b_span <= f_span <= 1.48 * b_span
+            and (0.16 * f_span) <= (pt_n[1] - brow_mid_y) <= (0.98 * f_span)
+            and float(np.hypot(*(pt_n - nose_b))) <= 0.62 * b_span
+        )
+        lm3 = np.stack([pt_l, pt_r, pt_n], axis=0).astype(np.float32) if fine_ok else body_lm3
+
+        # Enforce smooth frame-to-frame scale & translation bounds so 1-frame outliers can NEVER jump
+        cur_span = max(20.0, float(np.hypot(*(lm3[1] - lm3[0]))))
+        if self._init_span is None:
+            self._init_span = cur_span
+        else:
+            min_s, max_s = 0.72 * self._init_span, 1.42 * self._init_span
+            if not (min_s <= cur_span <= max_s):
+                tgt_s = float(np.clip(cur_span, min_s, max_s))
+                ctr = np.mean(lm3, axis=0, keepdims=True)
+                lm3 = ctr + (lm3 - ctr) * (tgt_s / cur_span)
+                cur_span = tgt_s
 
         if self._last_lm3 is not None:
-            lm3 = 0.30 * self._last_lm3 + 0.70 * lm3
+            delta = np.mean(lm3, axis=0) - np.mean(self._last_lm3, axis=0)
+            d_norm = float(np.hypot(delta[0], delta[1]))
+            max_step = max(12.0, 0.22 * cur_span)
+            if d_norm > max_step:
+                lm3 = self._last_lm3 + (lm3 - self._last_lm3) * (max_step / d_norm)
+            lm3 = 0.32 * self._last_lm3 + 0.68 * lm3
+
         self._last_lm3 = lm3.copy()
+
+        # Detect hand/wrist crossing directly in front of the mouth (`COCO-WholeBody` wrists 9,10 + fingers 91:133)
+        # so `_gated_restore_video` never paints lips onto knuckles when an artist gestures across their face!
+        mouth_xy = np.array([lm3[2, 0], lm3[2, 1] + 0.42 * cur_span], dtype=np.float32)
+        hand_idxs = [9, 10] + list(range(91, 133, 2))
+        occl = False
+        for hi in hand_idxs:
+            if float(c1[hi]) >= 0.30:
+                d_m = float(np.hypot(float(px1[hi]) - mouth_xy[0], float(py1[hi]) - mouth_xy[1]))
+                if d_m <= 1.05 * cur_span:
+                    occl = True
+                    break
+        self.last_mouth_occluded = occl
         return lm3
 
     def __call__(self, image_rgb) -> Tuple[np.ndarray, np.ndarray]:
@@ -180,17 +236,49 @@ class PermissiveDWPoseFaceDetector:
                 arr = np.transpose(arr, (1, 2, 0))
             image_rgb = arr.astype(np.uint8)
         lm3 = self.detect_landmarks3_rgb(image_rgb)
-        # Populate exact indices read by LatentSync's `ImageProcessor.affine_transform` (`[43,48,49,51,50]`, `101:106`, `[74,77,83,86]`)
-        lm106 = np.zeros((106, 2), dtype=np.float32)
-        for idx in (43, 48, 49, 51, 50):
-            lm106[idx] = lm3[0]
-        lm106[101:106] = lm3[1]
-        for idx in (74, 77, 83, 86):
-            lm106[idx] = lm3[2]
+        lm106 = _lm3_to_lm106(lm3)
         span = max(24.0, float(np.hypot(*(lm3[1] - lm3[0]))))
         cx, cy = float(lm3[2, 0]), float(lm3[2, 1])
         bbox = np.array([cx - span, cy - span, cx + span, cy + 1.2 * span], dtype=np.float32)
         return bbox, lm106
+
+
+def _lm3_to_lm106(lm3: np.ndarray) -> np.ndarray:
+    lm106 = np.zeros((106, 2), dtype=np.float32)
+    for idx in (43, 48, 49, 51, 50):
+        lm106[idx] = lm3[0]
+    lm106[101:106] = lm3[1]
+    for idx in (74, 77, 83, 86):
+        lm106[idx] = lm3[2]
+    return lm106
+
+
+def smooth_landmarks3_sequence(raw_seq: np.ndarray) -> np.ndarray:
+    """Apply bidirectional median outlier rejection + 5-tap Gaussian smoothing across `(N, 3, 2)` landmarks."""
+    n = len(raw_seq)
+    if n < 3:
+        return raw_seq.copy()
+    seq = raw_seq.astype(np.float32).copy()
+    spans = np.hypot(seq[:, 1, 0] - seq[:, 0, 0], seq[:, 1, 1] - seq[:, 0, 1])
+    med_span = max(22.0, float(np.median(spans)))
+
+    # Reject any spike deviating from local 7-frame median center or span
+    clean = seq.copy()
+    for i in range(n):
+        lo, hi = max(0, i - 3), min(n, i + 4)
+        loc_med = np.median(seq[lo:hi], axis=0)
+        loc_span = max(20.0, float(np.hypot(*(loc_med[1] - loc_med[0]))))
+        c_jump = float(np.hypot(*(np.mean(seq[i], axis=0) - np.mean(loc_med, axis=0))))
+        if c_jump > 0.24 * med_span or not (0.78 * loc_span <= spans[i] <= 1.28 * loc_span):
+            clean[i] = loc_med
+
+    # Zero-phase 5-tap smoothing `[0.1, 0.2, 0.4, 0.2, 0.1]`
+    k = np.array([0.10, 0.20, 0.40, 0.20, 0.10], dtype=np.float32)
+    pad = np.pad(clean, ((2, 2), (0, 0), (0, 0)), mode="edge")
+    out = np.zeros_like(clean)
+    for j in range(5):
+        out += k[j] * pad[j : j + n]
+    return out
 
 
 def _install_latentsync_shims(latentsync_repo: Path) -> None:
@@ -328,6 +416,80 @@ def run_latentsync_512_v2v(
         padded_wav = np.pad(src_wav, (0, padded_samples - len(src_wav)))
     else:
         padded_wav = src_wav[:padded_samples]
+
+    # Build smooth vocal-gate envelope at 25Hz so sustained silent pauses keep the untouched Stage-1 closed mouth (`stillness=1.0`)
+    from barlock.audio.stems import compute_vocal_activity_curve
+    import torchvision
+
+    act_25 = compute_vocal_activity_curve(padded_wav, sr=16000, hz=25)
+    active_raw = (act_25 > 0.045).astype(np.float32)
+    # Dilate active vocal frames by +-4 frames (0.16s) around word onsets/offsets, then smooth with a 5-tap ramp
+    dilated = np.zeros_like(active_raw)
+    for sh in range(-4, 5):
+        if sh < 0:
+            dilated[:sh] = np.maximum(dilated[:sh], active_raw[-sh:])
+        elif sh > 0:
+            dilated[sh:] = np.maximum(dilated[sh:], active_raw[:-sh])
+        else:
+            dilated = np.maximum(dilated, active_raw)
+    k_gate = np.array([0.10, 0.20, 0.40, 0.20, 0.10], dtype=np.float32)
+    vocal_gate = np.convolve(np.pad(dilated, (2, 2), mode="edge"), k_gate, mode="valid")
+
+    occl_keep = np.ones(padded_frames + 32, dtype=np.float32)
+
+    def _smoothed_affine_transform_video(video_frames: np.ndarray):
+        raw_list = []
+        det_obj = pipe.image_processor.face_detector
+        for fi_k, fr in enumerate(video_frames):
+            raw_list.append(det_obj.detect_landmarks3_rgb(fr))
+            if getattr(det_obj, "last_mouth_occluded", False) and fi_k < len(occl_keep):
+                occl_keep[max(0, fi_k - 1) : min(len(occl_keep), fi_k + 2)] = 0.0
+        raw_lm3 = np.stack(raw_list, axis=0)
+        smooth_lm3 = smooth_landmarks3_sequence(raw_lm3)
+        faces, boxes, affine_matrices = [], [], []
+        res = pipe.image_processor.resolution
+        for idx_f, fr in enumerate(video_frames):
+            lm3 = np.round(smooth_lm3[idx_f])
+            face, affine_matrix = pipe.image_processor.restorer.align_warp_face(fr.copy(), landmarks3=lm3, smooth=True)
+            box = [0, 0, face.shape[1], face.shape[0]]
+            face = cv2.resize(face, (res, res), interpolation=cv2.INTER_LANCZOS4)
+            faces.append(torch.from_numpy(face).permute(2, 0, 1))
+            boxes.append(box)
+            affine_matrices.append(affine_matrix)
+        return torch.stack(faces), boxes, affine_matrices
+
+    def _gated_restore_video(faces: torch.Tensor, video_frames: np.ndarray, boxes: list, affine_matrices: list):
+        video_frames = video_frames[: len(faces)]
+        out_frames = []
+        for index, face in enumerate(faces):
+            g_w = (float(vocal_gate[index]) if index < len(vocal_gate) else 0.0) * (
+                float(occl_keep[index]) if index < len(occl_keep) else 1.0
+            )
+            if g_w <= 0.01:
+                out_frames.append(video_frames[index].copy())
+                continue
+            x1, y1, x2, y2 = boxes[index]
+            fh, fw = int(y2 - y1), int(x2 - x1)
+            face_rs = torchvision.transforms.functional.resize(
+                face,
+                size=(fh, fw),
+                interpolation=torchvision.transforms.InterpolationMode.BICUBIC,
+                antialias=True,
+            )
+            restored = pipe.image_processor.restorer.restore_img(video_frames[index], face_rs, affine_matrices[index])
+            if g_w < 0.99:
+                blended = np.clip(
+                    g_w * restored.astype(np.float32) + (1.0 - g_w) * video_frames[index].astype(np.float32),
+                    0.0,
+                    255.0,
+                ).round().astype(np.uint8)
+                out_frames.append(blended)
+            else:
+                out_frames.append(restored)
+        return np.stack(out_frames, axis=0)
+
+    pipe.affine_transform_video = _smoothed_affine_transform_video
+    pipe.restore_video = _gated_restore_video
 
     tmp_work = Path(tempfile.mkdtemp(prefix="bl_ls512_"))
     pad_vid_mp4 = tmp_work / "input_padded_25.mp4"

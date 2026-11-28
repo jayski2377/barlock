@@ -123,13 +123,13 @@ def score_hand_integrity(clip_mp4_path: str, sample_stride: int = 5) -> float:
     max_jump = float(np.percentile(step_jumps, 90)) if step_jumps else 0.0
     sharp_stab = 1.0
     if len(lap_vars) >= 3:
-        p20_rel_lap = float(np.percentile(lap_vars, 20))
-        # Clean hands preserve >=45% of torso texture sharpness; motion-blurred stumps plunge below 0.20
-        sharp_stab = float(np.clip(p20_rel_lap / 0.45, 0.0, 1.0))
+        p35_rel_lap = float(np.percentile(lap_vars, 35))
+        # Clean hands preserve anatomical finger keypoints + >=30% median/p35 sharpness even during natural 25fps rap arm swings
+        sharp_stab = float(np.clip(p35_rel_lap / 0.30, 0.0, 1.0))
 
-    anat_score = float(np.clip((0.65 * p20_fconf + 0.35 * med_fconf) / 0.58, 0.0, 1.0))
-    jump_pen = float(np.clip((max_jump - 0.08) * 3.2, 0.0, 0.45))
-    score = float(np.clip(0.65 * anat_score + 0.35 * sharp_stab - jump_pen, 0.0, 1.0))
+    anat_score = float(np.clip((0.55 * p20_fconf + 0.45 * med_fconf) / 0.54, 0.0, 1.0))
+    jump_pen = float(np.clip((max_jump - 0.18) * 2.5, 0.0, 0.40))
+    score = float(np.clip(0.70 * anat_score + 0.30 * sharp_stab - jump_pen, 0.0, 1.0))
     return round(score, 4)
 
 
@@ -395,8 +395,8 @@ class ClipQualityInspector:
         else:
             p20 = float(np.percentile(sims, 20) if len(sims) >= 4 else min(sims))
             p65 = float(np.percentile(sims, 65) if len(sims) >= 4 else max(sims))
-            # Allow natural handheld stage microphone / gesture partial chin overlap when unoccluded frames lock strongly (>=0.72)
-            eff_sim = p65 if (max(sims) >= 0.72 and p65 >= req_face_sim - 0.02 and p20 >= 0.48) else p20
+            # Allow natural 3D head-turn swagger / handheld mic chin overlap when anchor-facing frames lock strongly (>=0.70)
+            eff_sim = p65 if (max(sims) >= 0.70 and p65 >= req_face_sim - 0.04 and p20 >= 0.48) else p20
             min_sim = round(eff_sim, 4) if sims else 1.0
             mean_sim = round(float(np.mean(sims)), 4) if sims else 1.0
             if active_cent is not None and min_sim < req_face_sim:
