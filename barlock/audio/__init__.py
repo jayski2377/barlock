@@ -12,6 +12,9 @@ _EXPORTS = {
     "compute_vocal_activity_curve": ("barlock.audio.stems", "compute_vocal_activity_curve"),
     "isolate_dry_lead_vocal": ("barlock.audio.stems", "isolate_dry_lead_vocal"),
     "separate_song_stems": ("barlock.audio.stems", "separate_song_stems"),
+    "measure_true_peak_db": ("barlock.audio.sfx_master", "measure_true_peak_db"),
+    "synth_exhaust_backfire_boom": ("barlock.audio.sfx_master", "synth_exhaust_backfire_boom"),
+    "blend_timed_sfx_into_master": ("barlock.audio.sfx_master", "blend_timed_sfx_into_master"),
 }
 
 __all__ = list(_EXPORTS.keys())

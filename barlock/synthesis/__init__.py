@@ -16,6 +16,20 @@ _EXPORTS = {
     "render_retargeted_wan_pose_mp4": ("barlock.synthesis.motion_library", "render_retargeted_wan_pose_mp4"),
     "select_vocal_motion_style": ("barlock.synthesis.motion_library", "select_vocal_motion_style"),
     "NeuralVideoUpscaler": ("barlock.synthesis.upscale", "NeuralVideoUpscaler"),
+    "restore_cinema_detail": ("barlock.synthesis.upscale", "restore_cinema_detail"),
+    "restore_video_cinema_detail": ("barlock.synthesis.upscale", "restore_video_cinema_detail"),
+    "LONGCAT_STANDARD_NEGATIVE_PROMPT": ("barlock.synthesis.longcat_avatar", "LONGCAT_STANDARD_NEGATIVE_PROMPT"),
+    "LongCatVocalMode": ("barlock.synthesis.longcat_avatar", "LongCatVocalMode"),
+    "LongCatRenderSpec": ("barlock.synthesis.longcat_avatar", "LongCatRenderSpec"),
+    "sanitize_longcat_motion_prompt": ("barlock.synthesis.longcat_avatar", "sanitize_longcat_motion_prompt"),
+    "build_expressive_rap_motion_prompt": ("barlock.synthesis.longcat_avatar", "build_expressive_rap_motion_prompt"),
+    "compute_auto_dual_speaker_split": ("barlock.synthesis.longcat_avatar", "compute_auto_dual_speaker_split"),
+    "verify_dry_vocal_zero_lag": ("barlock.synthesis.longcat_avatar", "verify_dry_vocal_zero_lag"),
+    "select_longcat_vocal_mode": ("barlock.synthesis.longcat_avatar", "select_longcat_vocal_mode"),
+    "prepare_preroll_agc_driving_stem": ("barlock.synthesis.longcat_avatar", "prepare_preroll_agc_driving_stem"),
+    "build_dual_speaker_masks": ("barlock.synthesis.longcat_avatar", "build_dual_speaker_masks"),
+    "compute_zero_clone_ref_attn_weighted_mean": ("barlock.synthesis.longcat_avatar", "compute_zero_clone_ref_attn_weighted_mean"),
+    "trim_preroll_frames_exact": ("barlock.synthesis.longcat_avatar", "trim_preroll_frames_exact"),
 }
 
 __all__ = list(_EXPORTS.keys())
