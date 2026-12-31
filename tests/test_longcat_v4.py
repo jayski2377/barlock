@@ -40,9 +40,15 @@ class TestLongCatV4Engine(unittest.TestCase):
         self.assertEqual(spec_quiet.mode, LongCatVocalMode.PURE_FULL_CFG_PREROLL)
         self.assertEqual(spec_quiet.num_inference_steps, 16)
         self.assertEqual(spec_quiet.text_cfg, 5.0)
-        self.assertEqual(spec_quiet.audio_cfg, 5.5)
+        self.assertEqual(spec_quiet.audio_cfg, 5.0)
         self.assertEqual(spec_quiet.preroll_frames, 12)
         self.assertEqual(spec_quiet.trim_slice(43), (12, 55))
+
+        # Tight close-up -> MUST reduce audio_cfg=4.3 & target_rms=0.130 so stressed vowels never over-open jaw!
+        spec_cu = select_longcat_vocal_mode(active_vocal_ratio=0.90, is_tight_closeup=True)
+        self.assertEqual(spec_cu.mode, LongCatVocalMode.PURE_FULL_CFG_PREROLL)
+        self.assertLessEqual(spec_cu.audio_cfg, 4.4)
+        self.assertLessEqual(spec_cu.target_rms, 0.135)
 
         # Dual-face shot (Ant + silent woman in car) -> MUST use Pure Full-CFG + split_num=16
         spec_dual = select_longcat_vocal_mode(active_vocal_ratio=0.95, has_continuous_camera_rig=True, visible_face_count=2)

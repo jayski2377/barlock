@@ -36,8 +36,12 @@ LONGCAT_STANDARD_NEGATIVE_PROMPT: str = (
     "static camera, locked tripod, stiff posture, rigid head, motionless shoulders, frozen body, "
     "webcam, podcast, closed mouth while rapping, mouth open during silence, "
     "handwriting, cursive, calligraphy, floating letters, captions, lyrics, karaoke, overlay text, watermarks, "
-    "distorted teeth, extra teeth, warped jaw, oversized mouth, gummy grin, melting lips, double teeth, "
-    "twisted mouth, artificial cartoon teeth, plastic waxy skin, microphone, camera lens in hands"
+    "wide open mouth, shouting, screaming, yelling, roaring, bared teeth, grimacing, clenched giant teeth, "
+    "strained face, distorted teeth, extra teeth, warped jaw, oversized mouth, gummy grin, melting lips, "
+    "double teeth, twisted mouth, artificial cartoon teeth, "
+    "extra fingers, six fingers, fused fingers, mutated hands, malformed hands, deformed fingers, extra hands, "
+    "three hands, floating disconnected hand, twisted wrist, rubber arms, broken fingers, "
+    "plastic waxy skin, microphone, camera lens in hands"
 )
 
 
@@ -166,17 +170,24 @@ def select_longcat_vocal_mode(
     quiet_vocal_db: Optional[float] = None,
     has_continuous_camera_rig: bool = False,
     visible_face_count: int = 1,
+    is_tight_closeup: bool = False,
 ) -> LongCatRenderSpec:
     """Select the proven LongCat-1.6 inference recipe for a vocal shot.
 
     - Never uses 8-step `text_cfg=1.0` distilled shortcuts (which cause mushy mouths and identity drift).
+    - Never routes front-facing artist shots to Veo 3.1 (which drifts facial identity after ~0.5s).
+    - On tight close-ups (`is_tight_closeup=True`), lowers `audio_cfg=4.3` and `target_rms=0.130` so
+      stressed vowels never over-open the jaw into exaggerated screaming teeth gapes.
     - Always uses Pure Full-CFG + 12-frame pre-roll whenever there are silent pauses, quiet spoken delivery,
-      or 2+ visible faces requiring dual-speaker masking.
+      tight close-ups, or 2+ visible faces requiring dual-speaker masking.
     - Uses V2V-SDEdit (`sigma=0.82`) only for continuous full-volume tracking/wide camera rigs with a single singer.
     """
+    a_cfg = 4.3 if is_tight_closeup else 5.0
+    t_rms = 0.130 if is_tight_closeup else 0.170
     needs_pure = (
         visible_face_count >= 2
         or has_silent_pauses
+        or is_tight_closeup
         or active_vocal_ratio < 0.72
         or (quiet_vocal_db is not None and quiet_vocal_db < -20.0)
         or not has_continuous_camera_rig
@@ -186,18 +197,18 @@ def select_longcat_vocal_mode(
             mode=LongCatVocalMode.PURE_FULL_CFG_PREROLL,
             num_inference_steps=16,
             text_cfg=5.0,
-            audio_cfg=5.5,
+            audio_cfg=a_cfg,
             sdedit_sigma=1.0,
             preroll_frames=12,
             fps=25,
-            target_rms=0.170,
+            target_rms=t_rms,
             split_num=16,
         )
     return LongCatRenderSpec(
         mode=LongCatVocalMode.V2V_SDEDIT,
         num_inference_steps=16,
         text_cfg=5.0,
-        audio_cfg=5.5,
+        audio_cfg=5.2,
         sdedit_sigma=0.82,
         preroll_frames=0,
         fps=25,
