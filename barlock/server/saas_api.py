@@ -331,6 +331,51 @@ def _forward_crm_lead(lead: LeadPayload) -> Dict[str, object]:
         return json.loads(resp.read().decode("utf-8") or "{}")
 
 
+def _forward_portfolio_pulse_sale(
+    *,
+    session_id: str,
+    product_label: str,
+    amount_cents: int,
+    customer_label: str,
+    email: str = "",
+    livemode: bool = True,
+) -> None:
+    pulse_key = os.environ.get("PORTFOLIO_PULSE_INGEST_KEY", "").strip()
+    pulse_base = os.environ.get(
+        "PORTFOLIO_PULSE_URL",
+        "https://portfolio-pulse-388253982935.us-west2.run.app",
+    ).strip().rstrip("/")
+    norm_em = _clean_text(email).lower()
+    if (
+        not pulse_key
+        or not pulse_base
+        or livemode is False
+        or session_id.startswith(("cs_test_", "cs_live_test_"))
+        or norm_em.endswith(("@example.com", "@example.org", "@example.net", "@test.local"))
+    ):
+        return
+    payload = {
+        "orderRef": _clean_text(session_id)[:100] or f"STR-{int(time.time())}",
+        "productName": _clean_text(product_label)[:120] or "BarLock Studio Pass",
+        "amountCents": max(0, int(amount_cents)),
+        "currency": "USD",
+        "channel": "stripe",
+        "status": "paid",
+        "customerLabel": (_clean_text(customer_label) or norm_em or "Stripe Customer")[:120],
+    }
+    req = urllib.request.Request(
+        f"{pulse_base}/api/v1/ingest/sale",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "X-Ingest-Key": pulse_key,
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=8) as resp:
+        resp.read()
+
+
 @app.get("/v1/health")
 def health() -> dict:
     http_w = os.environ.get("BARLOCK_GPU_WORKER_URL", "").strip()
@@ -422,6 +467,18 @@ async def stripe_webhook(request: Request) -> dict:
         name = str(cust_details.get("name") or email or "Paid BarLock Artist").strip()
         amt = int(obj.get("amount_total") or tier_cfg.get("amount_cents") or 0)
         rec = _grant_paid_pass(session_id=sid, email=email, tier=tier, credits=credits, amount_cents=amt)
+
+        try:
+            _forward_portfolio_pulse_sale(
+                session_id=sid,
+                product_label=str(tier_cfg.get("label") or f"BarLock {tier}"),
+                amount_cents=amt,
+                customer_label=name,
+                email=email,
+                livemode=bool(event.get("livemode", True)),
+            )
+        except Exception:
+            pass
 
         if email:
             try:
